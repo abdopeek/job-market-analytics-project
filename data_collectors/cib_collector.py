@@ -182,6 +182,7 @@ def clean_description(description):
         matches = list(re.finditer(pattern2, desc))
     if not matches:  # no matches whatsoever, cannot clean the description
         return None
+
     wanted = matches[1].group(0)
     if "<" in wanted:
         idx = wanted.find("<")
@@ -202,14 +203,14 @@ def clean_description(description):
 
     wanted = wanted.strip()
 
-
     return wanted
+
 
 def main():
     url = "https://cibeg.taleo.net/careersection/rest/jobboard/searchjobs?lang=en&portal=8105020225"
     job_info = get_job_id_title_location(url)
     ids = [job[0] for job in job_info]
-    descriptions, counter= get_job_descriptions(ids)
+    descriptions, counter = get_job_descriptions(ids)
 
     compiled_jobs, failed = compile_jobs(descriptions, job_info)
 
