@@ -130,36 +130,46 @@ def get_job_descriptions(ids):
             if resp.status_code != 200:
                 resp = None
             resp = resp.text
-            job_desc[id] = clean_description(resp)
+            job_desc[id] = resp
             print(counter)
         except Exception as E:
+            resp = None
+            job_desc[id] = resp
+            print(counter)
             print("Error occurred")
             print(E)
-    return job_desc
+    return job_desc, counter
 
 
 def compile_jobs(descriptions, job_info):
+    failed = 0
     compiled_jobs = []
     for job in job_info:
         job_id = job[0]
         job_title = job[1]
         job_location = job[2]
-        job_description = descriptions[job_id]
+        raw_description = descriptions[job_id]
+        job_description = clean_description(raw_description)
         url = "https://cibeg.taleo.net/careersection/cib_ex/jobdetail.ftl?job="
+        if job_description is None:
+            failed += 1
         compiled_jobs.append({
             "source": "cib",
             "external_id": job_id,
             "title": job_title,
             "company": "Commercial International Bank",
+            "description_raw": raw_description,
             "description": job_description,
             "location": job_location,
             "url": url+job_id,
             "posted_date": None
         })
-    return compiled_jobs
+    return compiled_jobs, failed
 
 
 def clean_description(description):
+    if description is None:
+        return description
     soup = BeautifulSoup(description, "html.parser")
     history = soup.find("input", {"id": "initialHistory"})
     encoded = history['value']
@@ -182,16 +192,32 @@ def clean_description(description):
         second_idx = wanted.find("Qualifications", first_idx + 1)
         wanted = wanted[:second_idx]
 
+    wanted = wanted.replace("!|!!*!", "\n\n")
+    wanted = wanted.replace("!|!", "\n")
+
+    wanted = wanted.replace("\\:", ":")
+
+    wanted = re.sub(r"\n{3,}", "\n\n", wanted)
+    wanted = re.sub(r"[ \t]+\n", "\n", wanted)
+
+    wanted = wanted.strip()
+
+
     return wanted
 
 def main():
     url = "https://cibeg.taleo.net/careersection/rest/jobboard/searchjobs?lang=en&portal=8105020225"
     job_info = get_job_id_title_location(url)
     ids = [job[0] for job in job_info]
-    descriptions = get_job_descriptions(ids)
+    descriptions, counter= get_job_descriptions(ids)
 
-    compiled_jobs = compile_jobs(descriptions, job_info)
+    compiled_jobs, failed = compile_jobs(descriptions, job_info)
 
+    print(f"""
+        Jobs compiled: {counter},
+        Jobs with no description: {failed}
+        Completion rate: {(counter-failed) / counter}
+    """)
     return compiled_jobs
 
-print(main())
+# main()
