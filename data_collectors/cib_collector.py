@@ -1,10 +1,15 @@
 # collect job posting from cib career website
 # step 1: get job names and verify all data is there just by count
 # try to get all pages and all jobs done
+# TODO: get job title and id
 # TODO: get job descriptions
+# TODO: get job location
+# TODO: compile jobs
 
+from bs4 import BeautifulSoup
+import re
+from urllib.parse import unquote
 import requests
-import json
 
 headers = {
     "Host": "cibeg.taleo.net",
@@ -84,6 +89,7 @@ param = {
     "pageNo": 1
 }
 
+
 def get_job_id_title_location(url):
     job_count = 0
     job_info = []
@@ -94,7 +100,7 @@ def get_job_id_title_location(url):
             return Exception
         resp = resp.json()
         pages = -(resp["pagingData"]["totalCount"] // -resp["pagingData"]["pageSize"])
-        while param["pageNo"] <= pages:
+        while param["pageNo"] <= pages:  # only first page for now, change later
             job_count += len(resp["requisitionList"])
             for job in resp["requisitionList"]:
                 job_id = job["contestNo"]
@@ -122,9 +128,9 @@ def get_job_descriptions(ids):
         try:
             resp = requests.get(url+id)
             if resp.status_code != 200:
-                return Exception
+                resp = None
             resp = resp.text
-            job_desc[id] = resp
+            job_desc[id] = clean_description(resp)
             print(counter)
         except Exception as E:
             print("Error occurred")
@@ -132,10 +138,60 @@ def get_job_descriptions(ids):
     return job_desc
 
 
+def compile_jobs(descriptions, job_info):
+    compiled_jobs = []
+    for job in job_info:
+        job_id = job[0]
+        job_title = job[1]
+        job_location = job[2]
+        job_description = descriptions[job_id]
+        url = "https://cibeg.taleo.net/careersection/cib_ex/jobdetail.ftl?job="
+        compiled_jobs.append({
+            "source": "cib",
+            "external_id": job_id,
+            "title": job_title,
+            "company": "Commercial International Bank",
+            "description": job_description,
+            "location": job_location,
+            "url": url+job_id,
+            "posted_date": None
+        })
+    return compiled_jobs
 
-url = "https://cibeg.taleo.net/careersection/rest/jobboard/searchjobs?lang=en&portal=8105020225"
-job_info = get_job_id_title_location(url)
-ids = [job[0] for job in job_info]
-descriptions = get_job_descriptions(ids)
 
-print(job_info[0])
+def clean_description(description):
+    soup = BeautifulSoup(description, "html.parser")
+    history = soup.find("input", {"id": "initialHistory"})
+    encoded = history['value']
+    html_desc = unquote(encoded)
+    desc = BeautifulSoup(html_desc, 'html.parser').get_text(separator="\n", strip=True)
+    pattern = r"(?i)Job\s+PURPOSE\\?:?\s*([\s\S]*?)(?=Job\s+PURPOSE\\?:?|\Z)"
+    pattern2 = r"(?i)key\s+accountabilities\\?:?\s*([\s\S]*?)(?=key\s+accountabilities\\?:?|\Z)"
+    matches = list(re.finditer(pattern, desc))
+    if not matches:
+        matches = list(re.finditer(pattern2, desc))
+    if not matches:  # no matches whatsoever, cannot clean the description
+        return None
+    wanted = matches[1].group(0)
+    if "<" in wanted:
+        idx = wanted.find("<")
+        wanted = wanted[:idx]
+
+    if wanted.count("Qualifications") > 1:
+        first_idx = wanted.find("Qualifications")
+        second_idx = wanted.find("Qualifications", first_idx + 1)
+        wanted = wanted[:second_idx]
+
+    return wanted
+
+def main():
+    url = "https://cibeg.taleo.net/careersection/rest/jobboard/searchjobs?lang=en&portal=8105020225"
+    job_info = get_job_id_title_location(url)
+    ids = [job[0] for job in job_info]
+    descriptions = get_job_descriptions(ids)
+
+    compiled_jobs = compile_jobs(descriptions, job_info)
+
+    return compiled_jobs
+
+print(main())
