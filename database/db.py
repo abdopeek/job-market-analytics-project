@@ -1,27 +1,26 @@
-import psycopg2
+from database.connection import get_connection
 
-conn = psycopg2.connect(
-    host="localhost",
-    database="job_market",
-    user="postgres",
-    password="REMOVED_PASSWORD"
-)
 
-cursor = conn.cursor()
+def insert_jobs(jobs):
+    conn = get_connection()
+    cursor = conn.cursor()
+    counter = 0
+    query = (
+        "INSERT INTO jobs (source, external_id, title, company, location, description, url, posted_date) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (source, external_id) DO NOTHING")
+    for job in jobs:
+        external_id = job["external_id"]
+        source = job['source']
+        location = job['location']
+        url = job['url']
+        title = job['title']
+        company = job['company']
+        description = job['description']
+        posted_date = job['posted_date']
+        cursor.execute(query, [source, external_id, title, company, location, description, url, posted_date])
+        counter += 1
+        print(f"job {counter} inserted")
 
-job = {
-    "source": "cib",
-    "external_id": "12345",
-    "title": "Data Engineer",
-    "company": "Commercial International Bank",
-    "location": "Cairo",
-    "description": "Build data pipelines...",
-    "url": "https://...",
-    "posted_date": "2026-07-07"
-}
+    conn.commit()
+    print(f"{counter} job(s) inserted into database")
 
-query = ("INSERT INTO jobs (source, external_id, title, company, location, description, url, posted_date) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)")
-
-cursor.execute(query, list(job.values()))
-conn.commit()
 
