@@ -6,7 +6,7 @@ def insert_jobs(jobs):
     cursor = conn.cursor()
     counter = 0
     query = (
-        "INSERT INTO raw_jobs (source, external_id, title, company, location, description_raw, description, url, date_posted) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (source, external_id) DO NOTHING")
+        "INSERT INTO raw_jobs (source, external_id, title, company, location, description_raw, description, url, parse_status,date_posted) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (source, external_id) DO NOTHING")
     for job in jobs:
         external_id = job["external_id"]
         source = job['source']
@@ -17,7 +17,8 @@ def insert_jobs(jobs):
         description_raw = job['description_raw']
         description = job['description']
         posted_date = job['posted_date']
-        cursor.execute(query, [source, external_id, title, company, location, description_raw, description, url, posted_date])
+        parse_status = job['parse_status']
+        cursor.execute(query, [source, external_id, title, company, location, description_raw, description, url, parse_status, posted_date])
         counter += 1
         print(f"job {counter} inserted")
 
