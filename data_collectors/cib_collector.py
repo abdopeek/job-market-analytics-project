@@ -153,6 +153,11 @@ def compile_jobs(descriptions, job_info):
         url = "https://cibeg.taleo.net/careersection/cib_ex/jobdetail.ftl?job="
         if job_description is None:
             failed += 1
+            parse_status = "partial"
+        if raw_description is None:
+            failed += 1
+            parse_status = "failed"
+        parse_status = "complete"
         compiled_jobs.append({
             "source": "cib",
             "external_id": job_id,
@@ -162,6 +167,7 @@ def compile_jobs(descriptions, job_info):
             "description": job_description,
             "location": job_location,
             "url": url+job_id,
+            "parse_status": parse_status,
             "posted_date": None
         })
     return compiled_jobs, failed
