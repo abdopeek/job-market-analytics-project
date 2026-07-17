@@ -1,11 +1,3 @@
-# collect job posting from cib career website
-# step 1: get job names and verify all data is there just by count
-# try to get all pages and all jobs done
-# TODO: get job title and id
-# TODO: get job descriptions
-# TODO: get job location
-# TODO: compile jobs
-
 from bs4 import BeautifulSoup
 import re
 from urllib.parse import unquote
@@ -147,17 +139,18 @@ def compile_jobs(descriptions, job_info):
     for job in job_info:
         job_id = job[0]
         job_title = job[1]
-        job_location = job[2]
+        job_location = job[2][2:-2]
         raw_description = descriptions[job_id]
-        job_description = clean_description(raw_description)
+        job_description = clean_description(raw_description, job_location)
         url = "https://cibeg.taleo.net/careersection/cib_ex/jobdetail.ftl?job="
         if job_description is None:
             failed += 1
             parse_status = "partial"
-        if raw_description is None:
+        elif raw_description is None:
             failed += 1
             parse_status = "failed"
-        parse_status = "complete"
+        else:
+            parse_status = "complete"
         compiled_jobs.append({
             "source": "cib",
             "external_id": job_id,
@@ -173,7 +166,7 @@ def compile_jobs(descriptions, job_info):
     return compiled_jobs, failed
 
 
-def clean_description(description):
+def clean_description(description, location):
     if description is None:
         return description
     soup = BeautifulSoup(description, "html.parser")
@@ -206,6 +199,10 @@ def clean_description(description):
 
     wanted = re.sub(r"\n{3,}", "\n\n", wanted)
     wanted = re.sub(r"[ \t]+\n", "\n", wanted)
+
+    if location in wanted:
+        idx = wanted.find(location)
+        wanted = wanted[:idx]
 
     wanted = wanted.strip()
 
