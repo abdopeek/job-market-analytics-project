@@ -1,24 +1,48 @@
-"""
-schema for "transformed" job:
-    job id
-    job title
-    seniority
-    company
-    city
-    experience min/max (if mentioned)
-    education
-    skills
-    description (responsibilities and such) (maybe optional)
-
-start with simplest cleaning -> clean title
-    if theres a dash in the title, it seems its the location for all cib jobs, is that a collector issue?
-    normalize names, all lowercase then capitalize
-    remove whitespace
-
-
-"""
-
 from database.connection import get_connection
+import re
+
+
+def should_merge(prev, curr):
+    prev = prev.strip()
+    curr = curr.strip()
+
+    if not prev or not curr:
+        return False
+
+    # Merge if previous line obviously continues
+    if prev.endswith((
+        ",", ":", ";", "/", "-", "(", "of", "and", "or", "to",
+        "with", "for", "in", "on", "by", "including", "the"
+    )):
+        return True
+
+    # Merge if current line starts lowercase
+    # Example:
+    # internal or external IT audit
+    # or a related discipline...
+    if curr[0].islower():
+        return True
+
+    # Merge if current line is just a bullet/symbol
+    if curr in {"§", "•", "-", "·"}:
+        return True
+
+    # Merge if current line is only punctuation
+    if re.fullmatch(r"[§•·\-]+", curr):
+        return True
+
+    # Merge if previous line ends with a number then period
+    # e.g. "1." followed by text
+    if re.fullmatch(r"\d+\.", prev):
+        return True
+    if prev.endswith(("st", "nd", "rd", "th")):
+        return True
+    if re.fullmatch(r"[a-zA-Z]\.", prev):
+        return True
+    if prev.endswith("·"):
+        return True
+
+    return False
 
 
 def clean_title(title):
@@ -40,7 +64,7 @@ def clean_location(location):
     return location
 
 
-def clean_description(desc):
+def clean_description(desc, merge_dot_bullets=True):
     SECTION_HEADERS = [
         "job purpose",
         "description",
@@ -56,141 +80,152 @@ def clean_description(desc):
         "qualification & experience"
     ]
 
-    sections = {}
+    REMOVE_CHARS = {
+        ord("\u200b"): None,
+        ord("\u200c"): None,
+        ord("\u200d"): None,
+        ord("\ufeff"): None,
+        ord("\xa0"): " ",
+    }
 
-    # find where the header is in the text, and then take all the text till the next header
-    current_section = ""
+    desc = desc.translate(REMOVE_CHARS)
+
+    desc = re.sub(r"[ \t]+", " ", desc)
+    desc = re.sub(r"\n{2,}", "\n", desc)
+    desc = desc.strip()
+
+    sections = {}
+    merged = []
     lines = desc.splitlines()
+
+    bullet_list = False
+
     for line in lines:
+        line = line.strip()
+        line = re.sub(r"(\d+)\.(\S)", r"\1. \2", line)
+        line = re.sub(r"(\d+)\s+(st|nd|rd|th)\b", r"\1\2", line)
+        line = line.strip("§• ").strip()
+        header = line.lower().rstrip(":")
         if not line:
             continue
-        if line.strip().lower().rstrip(":") in SECTION_HEADERS:
-            current_section = line.strip().lower().rstrip(":")
-            if current_section not in sections.keys():
+        if header in SECTION_HEADERS:
+            merged.append(line.lower().rstrip(":"))
+            bullet_list = False  # a new section always resets bullet state
+            continue
+        if re.fullmatch(r"[a-zA-Z]\.", line):
+            merged.append(line)
+            continue
+        if line == "·":
+            bullet_list = True
+            continue
+        if bullet_list:
+            merged.append(line)
+            bullet_list = False
+            continue
+        if merged and should_merge(merged[-1], line):
+            merged[-1] += " " + line
+        else:
+            merged.append(line)
+
+    current_section = ""
+    for line in merged:
+        header = line.lower()
+
+        header = re.sub(r"[§•·]", "", header)  # remove bullets
+        header = re.sub(r"\s+", " ", header)  # normalize whitespace
+        header = header.rstrip(":").strip()
+        if header in SECTION_HEADERS:
+            current_section = header
+
+            if current_section not in sections:
                 sections[current_section] = []
             continue
         if current_section:
-            sections[current_section].append(line)
-
+            if line not in sections[current_section]:
+                sections[current_section].append(line)
+            else:
+                continue
     return sections
-
 
 
 def clean():
     conn = get_connection()
     cursor = conn.cursor()
-    query = "SELECT FROM raw_jobs WHERE parse_status = 'complete' AND source = 'cib'"  # only get rows with full data
+    query = (
+        "SELECT id, title, location, description "
+        "FROM raw_jobs "
+        "WHERE parse_status = 'complete' AND source = 'cib'"
+    )
     cursor.execute(query)
     data = cursor.fetchall()
     for row in data:
-        desc = row[7]
-        location = row[5]
-        title = row[3]
+        job_id = row[0]
+        title = row[1]
+        location = row[2]
+        desc = row[3]
 
         # title cleaning
-        title = clean_title()
+        title = clean_title(title)
 
         # location cleaning
         location = clean_location(location)
 
         # description cleaning
+        cleaned_sections = clean_description(desc)
+
+        update_query = (
+            "UPDATE raw_jobs "
+            "SET title = %s, location = %s, description = %s, "
+            "parse_status = 'cleaned' "
+            "WHERE id = %s"
+        )
+        cursor.execute(
+            update_query,
+            (title, location, str(cleaned_sections), job_id),
+        )
+
+    conn.commit()
+    cursor.close()
+    conn.close()
 
 
 desc = """
-Job Purpose:
-To execute the Technology Risk Management activities by evaluating risks and providing on demand advisory to improve technology risk remediation.
-1.
-Perform directly to rollout independent Technology Risk Assessments in the following scenarios:
-a.
-Technology Projects and Digital Transformation. ​
-b.
-Reviews of First Line Function effectiveness for Technology Risk controls​
-c.
-On demand following technology incidents.
-2.
-Assist risk owners on design & implementation of Technology Risk Remediation Plans by providing expertise (Technical, functional and procedural) and provide guidance for risk based decisions.
-3.
-Identify and validate Technology Risks upon reviewing Internal & External Audit Reports, Technology Risk Notes, Technology Incidents and contribute to their associated action plans to mitigate the same.
-4.
-Handle all of the Technology Risk Management Activities including but not limited to reviewing & qualifying the different risk notes and ensuring the relevant updates are reflected in the central risk register, communicating and notifying risk owners with relevant technology risks, coordinating with the relevant stakeholders on the different risk remediation plans.
-5.
-Update the different Technology Risk Management Documentation Corpus
-6.
-Assessment of metrics and Key Risk Indicators breaches to monitor the effectiveness of the controls and ensure proper risk mitigation.
-7.
-Contribute with relevant departments to identify risks, risk gaps and early warning signals for Technology Risks that could arise from any change in systems, services, processes or procedures.
-Policies, Processes, and Procedures
-Follow all relevant department policies, processes, and standards operating procedures and instructions so that work is carried out in an controlled and consistent manner
-8.
-Assist in defining, maintaining and enriching Technology Risk Managements’ Metrics, Taxonomy and Severity Scale as well as proficiently practice Technology Risk Management techniques, methods and tools that were designed to ensure that all Technology risks are adequately captured and managed. Moreover, prepare training materials and carry out communications activities in alignment with relevant stakeholders in order to improve mindset and knowledge.
-9.
-Track and follow up with 1
-st
-Line of Defense of the Technology risks, which are still under assessment in the centralized risk register.
-10.   Assist in reviewing the different risk treatment plans related to Technology Risk Management in cooperation with relevant stakeholders prior submitting to the relevant committees, to ensure effective response to identified technology risks
-Policies, Processes, and Procedures
-11.Follow all relevant department policies, processes, and standards operating procedures and instructions so that work is carried out in an controlled and consistent manner
-Day-to-Day Operations
-12.Follow the day-to-day operations related to own jobs in the
-Security & Technology Risk Management
-department to ensure continuity of work
-Compliance
-13.Comply with all relevant CBE regulations, banking laws, AML regulations and internal CIB policies and code of conduct in order to maintain CIB’s sound legal position and mitigate any potential risks
-
-Qualification & Experience
-§
-Bachelor of Engineering, Computer Science, Information Technology or its equivalent.
-§
-For Officer 3 – 5 years in Information Technology,
-internal or external IT audit
-or a related discipline with Risk Management background.
-§
-For Senior Officer 5 – 8 in Information Technology,
-internal or external IT audit
-or a related discipline with Risk Management background.
-§
-Good knowledge of the Banking business environment, technology controls and Risk Management.
-§
-Knowledge & experience with at least one of the Risk Management Framework: ISO31K, FAIR.
-§
-Recommended relevant industry certifications, including but not limited to:
-·
-Risk Manager ISO 27005
-·
-IT Infrastructure Library (ITIL) Foundation.
-·
-GIAC Critical Controls Certification (GCCC).
-·
-Certified Information System Auditor (CISA)
-·
-Certified Risk and information Systems Control (CRISC)
-
-Qualification & Experience
-§
-Bachelor of Engineering, Computer Science, Information Technology or its equivalent.
-§
-For Officer 3 – 5 years in Information Technology,
-internal or external IT audit
-or a related discipline with Risk Management background.
-§
-For Senior Officer 5 – 8 in Information Technology,
-internal or external IT audit
-or a related discipline with Risk Management background.
-§
-Good knowledge of the Banking business environment, technology controls and Risk Management.
-§
-Knowledge & experience with at least one of the Risk Management Framework: ISO31K, FAIR.
-§
-Recommended relevant industry certifications, including but not limited to:
-·
-Risk Manager ISO 27005
-·
-IT Infrastructure Library (ITIL) Foundation.
-·
-GIAC Critical Controls Certification (GCCC).
-·
-Certified Information System Auditor (CISA)
-·
-Certified Risk and information Systems Control (CRISC)
+Job PURPOSE:
+To perform the operational functions related to cash area including cash/non-cash transactions and provides a superior service level to all customers.
+KEY ACCOUNTABILITIES
+Operational Functions
+• Perform all the ATM functions including preparing daily proof sheet , handling captured cards , filling along with the replenishment of  onsite ATM machines and reports any malfunctions for repairs and maintenance.
+• Introduce alternative channels to customers to reduce traffic in branches according to bank SOP’s.
+• Process all the cash counter transactions accurately in accordance with the set objectives.
+• Manage the branch daily cash needs with Head Teller for better coordination of cash shipments between the branch and central vault.
+• Investigate thoroughly any differences in balancing and reconciliation of cash and other security items by following the standard process of checking / scrutiny / investigation as outlined in Branch standard operating procedure manual.
+• Cross sell products based on customer potential and needs without affecting their primary work and service standards contributing in the achievement of the branches KPIs.
+• Adhere to the bank standards related to the average waiting & serving time in addition to the productivity reports.
+• Maintain zero cash shortages and excesses at counter to ensure maximum control on cash balance.
+• Maintain accurate checking on all end of day reports and rectifying of highlighted discrepancies to ensure all controls and procedures are adhered to.
+• Check counterfeit currencies, checks and identities.
+Reporting
+• Handle customer requests efficiently and raise any problems to the Head Teller/Operation Supervisor in order to meet customer satisfaction & to reach customer delight
+• Be attentive to any possible frauds and risks and provide customer feedback to direct supervision.
+• Deviations and exceptions reporting in branch monthly exception report in a timely manner
+Policies, Processes and Procedures
+• Follows all relevant department policies, processes, standard operating procedures and instructions so that work is carried out in a controlled and consistent manner.
+• Maintain regular consistent and professional attendance, punctuality, personal appearance, and adherence to relevant health & safety procedures
+• Adhere to the bank clean desk policy
+Day- to-day operations
+• Follows the day-to-day operations related to own jobs in the  concerned department to ensure continuity of work
+Compliance:
+• Complies with all relevant CBE regulations, banking laws, AML regulations and internal CIB policies and code of conduct in order to maintain CIB’s sound legal position and mitigate any potential risks."
+Qualifications:
+• Bachelor’s degree of commerce, business administration, accounting or   its equivalent
+•  (0-2) Years of experience
+Skills
+• Good command of English and Arabic languages
+• Communication Skills
+• Problem Solving Skills
+• Service Oriented
+• Process Oriented
+• Adept in using basic software such as office, internet and e-mail
 """
-print(clean_description(desc))
+import json
+print(json.dumps(clean_description(desc), indent=2))
