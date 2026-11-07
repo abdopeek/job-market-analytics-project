@@ -1,9 +1,10 @@
-import hashlib
 import json
 import os
 import re
+from collections import Counter
+
 from openai import OpenAI
-from qualifications import parse_qualifications
+from transformers.qualifications import parse_qualifications, DERIVED_VERSION
 
 PROVIDER = "deepseek"
 MODEL = "deepseek-v4-flash"
@@ -11,18 +12,18 @@ MAX_TOKENS = 1500
 THINKING_OFF = {"thinking": {"type": "disabled"}}
 
 PROMPT_VERSION = 'v1'
-READY_STATUS = "clean"
-BATCH_SIZE = 100
-STALE_MINUTES = 30
+READY_STATUS = "complete"          # must equal the parse_status your transformer sets when it is done
+DONE_STATUS = "extracted"       # set on raw_jobs after a successful save
+REVIEW_STATUS = "needs_review"  # set on raw_jobs when the model's answer failed the checks
 MAX_CONSECUTIVE_ERRORS = 5
 
 ATTEMPTS = 2
-MAX_IGNORED_SHARE= 0.5
+MAX_IGNORED_SHARE = 0.5
 
 SOURCE_OMIT = {
     "cib": ["Compliance", "Policies, Processes and Procedures", "Day-to-day operations"]
 }
- 
+
 SYSTEM_TEMPLATE = """You label the lines of a job posting. The posting is given as numbered lines like "[12] text". It can be from any industry and written in English, Arabic or a mix of both.
  
 Assign EVERY line number to exactly one category:
@@ -72,6 +73,7 @@ HEADING_RX = re.compile(
     re.I,
 )
 
+
 def build_system(source):
     omit = SOURCE_OMIT.get(source, [])
     extra_omit = ""
@@ -79,19 +81,23 @@ def build_system(source):
         extra_omit = (f". Also ignore any section titled {', '.join(repr(o) for o in omit)} (its heading line and every line under it)")
     return SYSTEM_TEMPLATE.replace("__EXTRA_OMIT__", extra_omit)
 
+
 def make_llm():
-    client = OpenAI(api_key=os.environ.get("DEEPSEEK_API_KEY"),
+    client = OpenAI(api_key="sk-5fa0f6ea8fda471f81a441d109341aa2",
                     base_url="https://api.deepseek.com/", timeout=60, max_retries=3)
 
     def call(system, user):
         r = client.chat.completions.create(
-            model=MODEL, temperature=0, max_tokens=MAX_TOKENS, messages=[{"role": "system", "content": system}, {"role": "user", "content": user}], extra_body=THINKING_OFF,
-            )
+            model=MODEL, temperature=0, max_tokens=MAX_TOKENS,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            extra_body=THINKING_OFF,
+        )
         if r.choices[0].finish_reason == "length":
             raise ValueError("LLM response was too long")
         return r.choices[0].message.content
 
     return call
+
 
 def parse_json(text):
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)   # reasoning models
@@ -102,18 +108,17 @@ def parse_json(text):
     return json.loads(text[start:end + 1])
 
 
- 
 INVISIBLE = {ord(c): None for c in "\u200b\u200c\u200d\ufeff\uf0a7"}
 INVISIBLE[0xA0] = " "
- 
+
 MARKER_ONLY = re.compile(r"^(?:\d{1,2}[.)]|[•§▪·●\-–*]|o)$")     # a marker alone on its line
 LEAD_MARKER = re.compile(r"^(?:\d{1,2}[.)]\s*(?=\D)|[•§▪·●\-–*]\s+|o\s+)")
- 
- 
+
+
 def strip_marker(text):
     return LEAD_MARKER.sub("", text, count=1).strip()
 
- 
+
 def prepare_lines(raw):
     """Clean invisible characters, drop blank lines, glue marker-only lines to the next line."""
     lines, pending = [], ""
@@ -131,6 +136,7 @@ def prepare_lines(raw):
 
 
 CONTENT = {"purpose", "responsibilities", "qualifications", "skills"}
+
 
 def as_ints(value):
     if value is None:
@@ -190,7 +196,7 @@ def convert(lines, out):
         cat = owner.get(k)
         if cat not in CONTENT:
             continue
-        text = strip_marker(lines[k -  1])
+        text = strip_marker(lines[k - 1])
         if not text:
             continue
         sub = subsection_of.get(k) if cat == "responsibilities" else None
@@ -201,29 +207,30 @@ def convert(lines, out):
         else:
             entries.append([cat, sub, text])
 
-    parsed = {"purpose": "", "responsibilites": [], "qualifications": [], "skills": []}
+    parsed = {"purpose": "", "responsibilities": [], "qualifications": [], "skills": []}
     for cat, sub, text in entries:
         if cat == "purpose":
             parsed["purpose"] = (parsed["purpose"] + " " + text).strip()
         elif cat == "responsibilities":
-            parsed["responsibilites"].append({"subsection": sub, "text": text})
+            parsed["responsibilities"].append({"subsection": sub, "text": text})
         else:
             parsed[cat].append(text)
 
-    if not parsed["responsibilites"]:
-        problems.append("no responsibilites found")
+    if not parsed["responsibilities"]:
+        problems.append("no responsibilities found")
     total = sum(len(l) for l in lines) or 1
-    ignored = sum(len(lines[k-1]) for k, c in owner.items() if c == "ignore")
+    ignored = sum(len(lines[k - 1]) for k, c in owner.items() if c == "ignore")
 
     if ignored / total > MAX_IGNORED_SHARE:
-        problems.append(f"ignored {ignored} of {total} characters ({ignored/total:.0%})")
+        problems.append(f"ignored {ignored} of {total} characters ({ignored / total:.0%})")
     return parsed, problems
 
 
 def process(raw, source, call):
+    """Label one posting. Returns (parsed, status, problems). Never touches the database."""
     lines = prepare_lines(raw)
     if len(lines) < 3:
-        return None, "needs_review", ["posting too short"]
+        return None, REVIEW_STATUS, ["posting too short"]
 
     system = build_system(source)
     user = "\n".join(f"[{i}] {l}" for i, l in enumerate(lines, 1))
@@ -241,21 +248,166 @@ def process(raw, source, call):
             return None, "error", [f"{type(e).__name__}: {e}"]
 
         if not problems:
-            return parsed, "extracted", []
-        return parsed, "needs_review", problems
+            return parsed, DONE_STATUS, []
+    return parsed, REVIEW_STATUS, problems      # after the last attempt, not inside the loop
 
-def desc_hash(source, raw):
-    key = "\n".join(prepare_lines(raw))
-    return hashlib.sha256(f"{PROMPT_VERSION}|{source}|{key}".encode("utf-8")).hexdigest()
 
-def to_items(parsed):
-    items = []
-    if parsed.get("purpose"):
-        items.append(("purpose", None, parsed["purpose"]))
-    for r in parsed.get("responsibilites", []):
-        items.append(("responsibilites", r.get("subsection"), r.get("text")))
-    for cat in ("qualifications", "skills"):
-        items.extend((cat, None, t) for t in parsed.get(cat, []))
+# ───────────────────────────── database ─────────────────────────────
+# Everything below is the part that was missing: read ready rows, call process(), save the result.
 
-    return items
+RAW_TABLE = "raw_jobs"
+RAW_ID = "id"
+RAW_DESC = "description"        # quoted because desc is a reserved word in SQL. Use the column with the CLEANED text.
+RAW_STATUS = "parse_status"
 
+# raw_jobs column -> final table column. These are copied as-is, so the final table needs no join.
+# Edit the left side to match your real raw_jobs columns.
+RAW_COPY = {
+    "title": "title",
+    "company": "company",
+    "location": "location",
+    "source": "source",
+    "collected_at": "first_seen_at",
+}
+
+FINAL_TABLE = "jobs"
+JSON_COLS = {"responsibilities", "qualifications", "skills", "certifications", "qual_flags"}
+
+MIGRATION = f"""
+CREATE TABLE IF NOT EXISTS {FINAL_TABLE} (raw_job_id INTEGER PRIMARY KEY);   -- same type as raw_jobs.id
+
+ALTER TABLE {FINAL_TABLE}
+  ADD COLUMN IF NOT EXISTS source           TEXT,
+  ADD COLUMN IF NOT EXISTS title            TEXT,
+  ADD COLUMN IF NOT EXISTS company          TEXT,
+  ADD COLUMN IF NOT EXISTS location         TEXT,
+  ADD COLUMN IF NOT EXISTS first_seen_at    TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS purpose          TEXT,
+  ADD COLUMN IF NOT EXISTS responsibilities JSONB,
+  ADD COLUMN IF NOT EXISTS qualifications   JSONB,
+  ADD COLUMN IF NOT EXISTS skills           JSONB,
+  ADD COLUMN IF NOT EXISTS min_yoe          INTEGER,
+  ADD COLUMN IF NOT EXISTS max_yoe          INTEGER,
+  ADD COLUMN IF NOT EXISTS education_level  TEXT,
+  ADD COLUMN IF NOT EXISTS certifications   JSONB,
+  ADD COLUMN IF NOT EXISTS qual_flags       JSONB,
+  ADD COLUMN IF NOT EXISTS derived_version  TEXT,
+  ADD COLUMN IF NOT EXISTS prompt_version   TEXT,
+  ADD COLUMN IF NOT EXISTS model            TEXT,
+  ADD COLUMN IF NOT EXISTS extracted_at     TIMESTAMPTZ DEFAULT now();
+
+-- why a posting ended up as needs_review
+CREATE TABLE IF NOT EXISTS extraction_failures (
+  raw_job_id INTEGER PRIMARY KEY,
+  problems   JSONB,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+"""
+
+
+def fetch_ready(cur, limit=None, source=None):
+    sql = f"SELECT {RAW_ID}, {RAW_DESC}, {', '.join(RAW_COPY)} FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s"
+    params = [READY_STATUS]
+    if source:
+        sql += " AND source = %s"
+        params.append(source)
+    sql += f" ORDER BY {RAW_ID}"
+    if limit:
+        sql += " LIMIT %s"
+        params.append(limit)
+    cur.execute(sql, params)
+    return cur.fetchall()
+
+
+def save_job(cur, job_id, copied, parsed):
+    """Insert (or update) one row in the final table. Safe to repeat: raw_job_id is the key."""
+    d = parse_qualifications(parsed["qualifications"])
+    values = {
+        "raw_job_id": job_id,
+        **copied,                                    # title, company, location, source, first_seen_at
+        "purpose": parsed["purpose"],
+        "responsibilities": json.dumps(parsed["responsibilities"], ensure_ascii=False),
+        "qualifications": json.dumps(parsed["qualifications"], ensure_ascii=False),
+        "skills": json.dumps(parsed["skills"], ensure_ascii=False),
+        "min_yoe": d["min_yoe"],
+        "max_yoe": d["max_yoe"],
+        "education_level": d["education_level"],
+        "certifications": json.dumps(d["certifications"]),
+        "qual_flags": json.dumps(d["flags"]),
+        "derived_version": DERIVED_VERSION,
+        "prompt_version": PROMPT_VERSION,
+        "model": MODEL,
+    }
+    cols = list(values)
+    placeholders = ", ".join("%s::jsonb" if c in JSON_COLS else "%s" for c in cols)
+    updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols if c != "raw_job_id")
+    cur.execute(
+        f"INSERT INTO {FINAL_TABLE} ({', '.join(cols)}) VALUES ({placeholders}) "
+        f"ON CONFLICT (raw_job_id) DO UPDATE SET {updates}, extracted_at = now()",
+        [values[c] for c in cols],
+    )
+
+
+def set_raw_status(cur, job_id, status):
+    cur.execute(f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s WHERE {RAW_ID} = %s", (status, job_id))
+
+
+def save_failure(cur, job_id, problems):
+    cur.execute(
+        "INSERT INTO extraction_failures (raw_job_id, problems) VALUES (%s, %s::jsonb) "
+        "ON CONFLICT (raw_job_id) DO UPDATE SET problems = EXCLUDED.problems, created_at = now()",
+        (job_id, json.dumps(problems, ensure_ascii=False)))
+
+
+def run(limit=None, source=None):
+    """The extraction stage. pipeline.py calls this after the transformer has finished."""
+    from database.connection import get_connection       # your existing helper
+
+    call = make_llm()
+    conn = get_connection()
+    cur = conn.cursor()
+    rows = fetch_ready(cur, limit, source)
+    print(f"{len(rows)} postings to extract")
+
+    counts, errors_in_a_row = Counter(), 0
+    for job_id, desc, *copied_values in rows:
+        copied = dict(zip(RAW_COPY.values(), copied_values))
+        parsed, status, problems = process(desc, copied.get("source"), call)
+
+        if status == "error":                    # API trouble: leave the row alone so the next run retries it
+            counts["error"] += 1
+            errors_in_a_row += 1
+            print(f"  API error on {job_id}: {problems[0]}")
+            if errors_in_a_row >= MAX_CONSECUTIVE_ERRORS:
+                print("Too many API errors in a row, stopping. Check your key, balance and model name.")
+                break
+            continue
+        errors_in_a_row = 0
+
+        if status == DONE_STATUS:
+            save_job(cur, job_id, copied, parsed)
+            set_raw_status(cur, job_id, DONE_STATUS)
+        else:                                    # needs_review: nothing goes into the final table
+            save_failure(cur, job_id, problems)
+            set_raw_status(cur, job_id, REVIEW_STATUS)
+        conn.commit()                            # one posting at a time, so a crash loses nothing
+        counts[status] += 1
+        print(f"\r{sum(counts.values())}/{len(rows)}  {dict(counts)}", end="", flush=True)
+
+    print()
+    cur.close()
+    conn.close()
+    return counts
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--limit", type=int, help="only process this many postings")
+    ap.add_argument("--source", help="only this source, e.g. cib")
+    ap.add_argument("--print-migration", action="store_true", help="print the SQL that creates the tables")
+    args = ap.parse_args()
+    if args.print_migration:
+        print(MIGRATION)
+    else:
+        run(limit=args.limit, source=args.source)
