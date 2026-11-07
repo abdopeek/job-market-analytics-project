@@ -161,7 +161,8 @@ def compile_jobs(descriptions, job_info):
             "location": job_location,
             "url": url+job_id,
             "parse_status": parse_status,
-            "posted_date": None
+            "date_posted": None,
+            "extract_status": None
         })
     return compiled_jobs, failed
 
