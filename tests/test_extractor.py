@@ -62,6 +62,17 @@ def test_assign_reports_duplicates_and_missing_lines():
     assert any("unassigned" in p and "10" in p for p in problems)
 
 
+def test_assign_accepts_a_subsection_title_also_listed_as_a_heading():
+    out = dict(GOOD, headings=[1, 3, 4, 8])        # line 4 is the subsection AND in headings
+    owner, _, problems = ex.assign(out, 10)
+    assert problems == [] and owner[4] == "subsection"
+
+
+def test_assign_still_rejects_other_double_assignments():
+    _, _, problems = ex.assign(dict(GOOD, headings=[1, 3, 5, 8]), 10)   # 5 is a responsibility line
+    assert any("line 5 assigned twice" in p for p in problems)
+
+
 def test_assign_out_of_range_raises():
     with pytest.raises(ValueError):
         ex.assign(dict(GOOD, skills=[99]), 10)
