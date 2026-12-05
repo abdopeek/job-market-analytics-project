@@ -157,6 +157,8 @@ def assign(out, n):
         for k in nums:
             if not 1 <= k <= n:
                 raise ValueError(f"line number {k} is out of range")
+            elif owner.get(k) == "subsection" and cat == "headings":
+                pass        # the model often lists a subsection title under headings too; it is still the subsection
             elif k in owner:
                 problem.append(f"line {k} assigned twice ({owner[k]} and {cat})")
             else:
