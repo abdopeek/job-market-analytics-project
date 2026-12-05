@@ -130,6 +130,20 @@ def test_process_gives_up_as_needs_review():
     assert status == ex.REVIEW_STATUS and problems and len(call.calls) == ex.ATTEMPTS
 
 
+def test_process_parser_bug_is_a_review_not_an_api_error(monkeypatch):
+    def boom(lines, out):
+        raise IndexError("list index out of range")
+    monkeypatch.setattr(ex, "convert", boom)
+    _, status, problems = ex.process(POSTING, "cib", scripted(GOOD))
+    assert status == ex.REVIEW_STATUS and "IndexError" in problems[0]
+
+
+def test_process_cut_off_reply_is_retried():
+    call = scripted(ValueError("LLM response was too long"), GOOD)
+    _, status, _ = ex.process(POSTING, "cib", call)
+    assert status == ex.DONE_STATUS and len(call.calls) == 2
+
+
 def test_process_api_error_is_not_a_review():
     _, status, problems = ex.process(POSTING, "cib", scripted(RuntimeError("503")))
     assert status == "error" and "503" in problems[0]
