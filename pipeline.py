@@ -1,9 +1,78 @@
-from data_collectors.registry import get_collector
+"""Run the pipeline.
+
+    python -m pipeline all                       # collect every source, then extract
+    python -m pipeline collect --source cib      # only scrape CIB into raw_jobs
+    python -m pipeline extract --limit 20        # only label the next 20 queued postings with the LLM
+
+Both stages are idempotent: collecting twice inserts nothing new, extracting twice makes no new model calls.
+"""
+import argparse
+import logging
+import sys
+from collections import Counter
+from pathlib import Path
+
+from data_collectors.registry import SOURCES, get_collector
 from database.connection import get_connection
 from database.db import upsert_raw_jobs
 
-jobs = list(get_collector("cib").collect())
-conn = get_connection()
-counts = upsert_raw_jobs(conn, jobs)
-conn.commit()
-print(f"Collection complete: {dict(counts)}")
+log = logging.getLogger("pipeline")
+LOG_FILE = Path(__file__).resolve().parent / "logs" / "pipeline.log"
+
+
+def setup_logging():
+    LOG_FILE.parent.mkdir(exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S")
+    handlers = [logging.StreamHandler(sys.stdout), logging.FileHandler(LOG_FILE, encoding="utf-8")]
+    for h in handlers:
+        h.setFormatter(fmt)
+    logging.basicConfig(level=logging.INFO, handlers=handlers, force=True)
+
+
+def collect_source(conn, collector, limit=None):
+    """Scrape one source into raw_jobs. Returns {'inserted', 'unchanged', 'changed', 'complete', ...}."""
+    jobs = list(collector.collect(limit=limit))
+    counts = upsert_raw_jobs(conn, jobs)
+    conn.commit()
+    statuses = Counter(j.parse_status for j in jobs)
+    summary = {**counts, **{f"fetched_{k}": v for k, v in statuses.items()}}
+    log.info("%s: %d postings collected, %s", collector.source, len(jobs), summary)
+    return summary
+
+
+def extract_stage(conn, source=None, limit=None, call=None):
+    from transformers import extractor
+    counts = extractor.run(limit=limit, source=source, conn=conn, call=call)
+    log.info("extraction: %s", dict(counts))
+    return counts
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("stage", choices=["collect", "extract", "all"])
+    ap.add_argument("--source", choices=sorted(SOURCES), help="only this source (default: all)")
+    ap.add_argument("--limit", type=int, help="collect: first N listings; extract: N postings")
+    args = ap.parse_args(argv)
+
+    setup_logging()
+    conn = get_connection()
+    failed = False
+
+    if args.stage in ("collect", "all"):
+        for name in [args.source] if args.source else sorted(SOURCES):
+            try:
+                collect_source(conn, get_collector(name), limit=args.limit if args.stage == "collect" else None)
+            except Exception:
+                conn.rollback()
+                log.exception("collecting %s failed", name)
+                failed = True
+
+    if args.stage in ("extract", "all"):
+        counts = extract_stage(conn, source=args.source, limit=args.limit if args.stage == "extract" else None)
+        failed = failed or counts.get("error", 0) > 0
+
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
