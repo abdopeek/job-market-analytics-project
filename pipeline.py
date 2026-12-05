@@ -27,6 +27,7 @@ def setup_logging():
     for h in handlers:
         h.setFormatter(fmt)
     logging.basicConfig(level=logging.INFO, handlers=handlers, force=True)
+    logging.getLogger("httpx").setLevel(logging.WARNING)       # one "HTTP Request" line per LLM call is noise
 
 
 def collect_source(conn, collector, limit=None):
