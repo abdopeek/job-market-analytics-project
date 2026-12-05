@@ -140,6 +140,11 @@ class TaleoCollector:
         return list(jobs.values())
 
     # ── detail ──
+    @staticmethod
+    def parse_page(html):
+        """Cleaned description for a stored page (used by reparse, no network)."""
+        return parse_description(html)
+
     def build_job(self, job_id, title, location, html):
         """Turn one listing row + its fetched page into a RawJob. Never raises."""
         description = None
