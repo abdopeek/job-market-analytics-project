@@ -1,0 +1,231 @@
+import json
+
+import psycopg2
+import pytest
+from conftest import TEST_DB
+from test_extractor import GOOD, POSTING
+
+from database.hashing import content_hash
+from transformers import extractor as ex
+
+OTHER_POSTING = POSTING.replace("branch cash operations", "branch lending operations")
+
+
+class FakeLLM:
+    """Counts calls and answers with a scripted reply (or raises it)."""
+    def __init__(self, reply=GOOD):
+        self.reply, self.calls = reply, 0
+
+    def __call__(self, system, user):
+        self.calls += 1
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply if isinstance(self.reply, str) else json.dumps(self.reply)
+
+
+def add_raw(conn, external_id, text=POSTING, status="complete", title="TELLER - Tanta Branch",
+            location="Egypt-Gharbia-TANTA", source="cib", claimed="NULL"):
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO raw_jobs (source, external_id, title, company, location, description, content_hash, "
+        f"parse_status, claimed_at) VALUES (%s, %s, %s, 'Bank', %s, %s, %s, %s, {claimed}) RETURNING id",
+        (source, external_id, title, location, text, content_hash(text), status))
+    conn.commit()
+    return cur.fetchone()[0]
+
+
+def status_of(conn, raw_id):
+    cur = conn.cursor()
+    cur.execute("SELECT parse_status, claimed_at FROM raw_jobs WHERE id = %s", (raw_id,))
+    return cur.fetchone()
+
+
+def job_row(conn, raw_id):
+    cur = conn.cursor()
+    cur.execute("SELECT title, location, purpose, min_yoe, education_level, duplicate_of, content_hash, "
+                "prompt_version, responsibilities FROM jobs WHERE raw_job_id = %s", (raw_id,))
+    return cur.fetchone()
+
+
+# ── the happy path ──
+def test_run_extracts_a_ready_row_with_cleaned_title_and_location(committing_db):
+    rid = add_raw(committing_db, "A")
+    llm = FakeLLM()
+    counts = ex.run(conn=committing_db, call=llm)
+    assert dict(counts) == {"extracted": 1} and llm.calls == 1
+    title, location, purpose, _, edu, dup, h, prompt, resp = job_row(committing_db, rid)
+    assert (title, location) == ("TELLER", "Gharbia")            # cleaned in jobs ...
+    assert purpose.startswith("To manage") and edu == "bachelor" and dup is None
+    assert h == content_hash(POSTING) and prompt == ex.PROMPT_VERSION
+    assert status_of(committing_db, rid) == ("extracted", None)
+    cur = committing_db.cursor()
+    cur.execute("SELECT title, location FROM raw_jobs WHERE id = %s", (rid,))
+    assert cur.fetchone() == ("TELLER - Tanta Branch", "Egypt-Gharbia-TANTA")   # ... raw stays as scraped
+
+
+def test_running_twice_never_calls_the_model_again(committing_db):
+    add_raw(committing_db, "A")
+    add_raw(committing_db, "B", text=OTHER_POSTING)
+    llm = FakeLLM()
+    ex.run(conn=committing_db, call=llm)
+    assert llm.calls == 2
+    again = ex.run(conn=committing_db, call=llm)
+    assert dict(again) == {} and llm.calls == 2
+
+
+def test_limit_only_processes_that_many(committing_db):
+    ids = [add_raw(committing_db, f"J{i}", text=POSTING.replace("branch cash", f"branch {i} cash")) for i in range(3)]
+    ex.run(limit=2, conn=committing_db, call=FakeLLM())
+    assert [status_of(committing_db, i)[0] for i in ids] == ["extracted", "extracted", "complete"]
+
+
+def test_source_filter(committing_db):
+    a = add_raw(committing_db, "A", source="cib")
+    b = add_raw(committing_db, "B", source="other", text=OTHER_POSTING)
+    ex.run(source="other", conn=committing_db, call=FakeLLM())
+    assert status_of(committing_db, a)[0] == "complete" and status_of(committing_db, b)[0] == "extracted"
+
+
+# ── dedup ──
+def test_identical_text_is_extracted_once_and_reused(committing_db):
+    first = add_raw(committing_db, "A", title="TELLER - Tanta Branch")
+    second = add_raw(committing_db, "B", title="TELLER - Banha Branch", location="Egypt-Qalyubia-BANHA")
+    llm = FakeLLM()
+    counts = ex.run(conn=committing_db, call=llm)
+    assert dict(counts) == {"extracted": 1, "reused": 1} and llm.calls == 1
+    reused = job_row(committing_db, second)
+    assert reused[5] == first                                     # duplicate_of
+    assert reused[1] == "Qalyubia"                                # its own location, not the original's
+    assert reused[2] == job_row(committing_db, first)[2]          # same labels
+    assert reused[8] == job_row(committing_db, first)[8]          # jsonb copied intact
+    assert status_of(committing_db, second)[0] == "extracted"
+
+
+def test_a_new_prompt_version_does_not_reuse_old_extractions(committing_db, monkeypatch):
+    add_raw(committing_db, "A")
+    ex.run(conn=committing_db, call=FakeLLM())
+    monkeypatch.setattr(ex, "PROMPT_VERSION", "v2")
+    rid = add_raw(committing_db, "B")
+    llm = FakeLLM()
+    ex.run(conn=committing_db, call=llm)
+    assert llm.calls == 1 and job_row(committing_db, rid)[5] is None
+
+
+def test_jobs_extracted_before_hashing_get_their_hash_backfilled_and_become_reusable(committing_db):
+    first = add_raw(committing_db, "A")
+    ex.run(conn=committing_db, call=FakeLLM())
+    cur = committing_db.cursor()
+    cur.execute("UPDATE jobs SET content_hash = NULL")            # as if extracted before hashing existed
+    committing_db.commit()
+    add_raw(committing_db, "B")
+    llm = FakeLLM()
+    counts = ex.run(conn=committing_db, call=llm)
+    assert dict(counts) == {"reused": 1} and llm.calls == 0
+    assert job_row(committing_db, first)[6] == content_hash(POSTING)
+
+
+# ── errors and retries ──
+def test_api_error_releases_the_row_so_a_later_run_retries_it(committing_db):
+    rid = add_raw(committing_db, "A")
+    counts = ex.run(conn=committing_db, call=FakeLLM(RuntimeError("503 overloaded")))
+    assert dict(counts) == {"error": 1}
+    assert status_of(committing_db, rid) == ("complete", None)
+    assert job_row(committing_db, rid) is None
+    counts = ex.run(conn=committing_db, call=FakeLLM())
+    assert dict(counts) == {"extracted": 1}
+
+
+def test_run_stops_after_too_many_errors_in_a_row(committing_db, monkeypatch):
+    monkeypatch.setattr(ex, "MAX_CONSECUTIVE_ERRORS", 2)
+    for i in range(4):
+        add_raw(committing_db, f"J{i}", text=POSTING.replace("branch cash", f"branch {i} cash"))
+    llm = FakeLLM(RuntimeError("boom"))
+    counts = ex.run(conn=committing_db, call=llm)
+    assert counts["error"] == 2 and llm.calls == 2
+
+
+def test_bad_model_answers_become_needs_review_with_a_failure_record(committing_db):
+    rid = add_raw(committing_db, "A")
+    counts = ex.run(conn=committing_db, call=FakeLLM("not json"))
+    assert dict(counts) == {"needs_review": 1}
+    assert status_of(committing_db, rid)[0] == "needs_review" and job_row(committing_db, rid) is None
+    cur = committing_db.cursor()
+    cur.execute("SELECT prompt_version, problems FROM extraction_failures WHERE raw_job_id = %s", (rid,))
+    version, problems = cur.fetchone()
+    assert version == ex.PROMPT_VERSION and problems
+
+
+def test_retry_review_waits_for_a_newer_prompt_then_success_clears_the_failure(committing_db, monkeypatch):
+    rid = add_raw(committing_db, "A")
+    ex.run(conn=committing_db, call=FakeLLM("not json"))
+    cur = committing_db.cursor()
+
+    assert ex.requeue_review(cur) == 0                            # same prompt already failed: do not loop
+    monkeypatch.setattr(ex, "PROMPT_VERSION", "v2")
+    assert ex.requeue_review(cur) == 1
+    committing_db.commit()
+    assert status_of(committing_db, rid)[0] == "complete"
+
+    ex.run(conn=committing_db, call=FakeLLM())
+    assert status_of(committing_db, rid)[0] == "extracted"
+    cur.execute("SELECT count(*) FROM extraction_failures")
+    assert cur.fetchone()[0] == 0                                 # stale failure cleared
+
+
+def test_review_rows_without_a_failure_record_are_requeued(committing_db):
+    rid = add_raw(committing_db, "A", status="needs_review")      # legacy row from before failures were recorded
+    cur = committing_db.cursor()
+    assert ex.requeue_review(cur) == 1
+    committing_db.commit()
+    assert status_of(committing_db, rid)[0] == "complete"
+
+
+# ── claims ──
+def test_claim_next_skips_a_row_another_run_holds(committing_db):
+    rid = add_raw(committing_db, "A")
+    other = psycopg2.connect(**TEST_DB)
+    try:
+        ocur = other.cursor()
+        ocur.execute("SELECT id FROM raw_jobs WHERE id = %s FOR UPDATE", (rid,))   # the other run is mid-claim
+        cur = committing_db.cursor()
+        assert ex.claim_next(cur) is None                         # skipped instead of blocking or double-claiming
+        committing_db.rollback()
+    finally:
+        other.rollback()
+        other.close()
+    cur = committing_db.cursor()
+    assert ex.claim_next(cur)[0] == rid                           # free again once the other run lets go
+
+
+def test_claim_next_marks_the_row_and_honours_skip_ids(committing_db):
+    a = add_raw(committing_db, "A")
+    b = add_raw(committing_db, "B", text=OTHER_POSTING)
+    cur = committing_db.cursor()
+    assert ex.claim_next(cur, skip_ids={a})[0] == b
+    committing_db.commit()
+    status, claimed_at = status_of(committing_db, b)
+    assert status == "extracting" and claimed_at is not None
+    assert ex.claim_next(cur) [0] == a                            # b is claimed, so only a is left
+    assert ex.claim_next(cur) is None
+
+
+def test_stale_claims_are_released_but_fresh_ones_are_not(committing_db):
+    stale = add_raw(committing_db, "A", status="extracting", claimed="now() - interval '2 hours'")
+    fresh = add_raw(committing_db, "B", status="extracting", text=OTHER_POSTING, claimed="now()")
+    llm = FakeLLM()
+    counts = ex.run(conn=committing_db, call=llm)
+    assert dict(counts) == {"extracted": 1} and llm.calls == 1
+    assert status_of(committing_db, stale)[0] == "extracted"
+    assert status_of(committing_db, fresh)[0] == "extracting"     # someone may still be working on it
+
+
+# ── derived fields without the LLM ──
+def test_reextract_derived_recomputes_only_older_rows_and_needs_no_llm(committing_db):
+    cur = committing_db.cursor()
+    for raw_id, version in ((1, "old"), (2, ex.DERIVED_VERSION)):
+        cur.execute("INSERT INTO jobs (raw_job_id, qualifications, derived_version, min_yoe) "
+                    "VALUES (%s, %s::jsonb, %s, 99)", (raw_id, json.dumps(["Bachelor's degree", "3 years experience"]), version))
+    assert ex.reextract_derived(cur) == 1
+    committing_db.commit()
+    cur.execute("SELECT raw_job_id, min_yoe, education_level, derived_version FROM jobs ORDER BY raw_job_id")
+    assert cur.fetchall() == [(1, 3, "bachelor", ex.DERIVED_VERSION), (2, 99, None, ex.DERIVED_VERSION)]
