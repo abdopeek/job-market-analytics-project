@@ -4,45 +4,51 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Collects job postings from the Egyptian job market, stores them in PostgreSQL, and turns the free-text descriptions into structured fields for analytics. CIB (Commercial International Bank, via its Taleo careers site) is currently the only source. `analytics/` and `logs/` are empty placeholders.
+Collects job postings from the Egyptian job market, stores them in PostgreSQL, and turns the free-text descriptions into structured fields for analytics. CIB (Commercial International Bank, via its Taleo careers site) is currently the only source. `analytics/` is an empty placeholder.
 
 ## Running
 
-There is no requirements file, test suite, or linter config. Dependencies in use: `requests`, `beautifulsoup4`, `psycopg2`, `openai` (used as a client for DeepSeek's OpenAI-compatible API).
-
-Run everything from the repo root, as modules, so package imports (`database.*`, `transformers.*`) resolve:
+Use the project venv (`.venv`, see `requirements.txt`). Run everything from the repo root, as modules, so package imports resolve:
 
 ```sh
-python pipeline.py                                  # scrape CIB -> insert into raw_jobs
-python -m transformers.extractor --print-migration  # print DDL for jobs / extraction_failures tables
-python -m transformers.extractor --limit 5 --source cib   # LLM extraction on a few rows
+python -m database.migrate                          # apply database/schema.sql (idempotent, additive)
+python -m pipeline all                              # collect every source, then extract
+python -m pipeline collect --source cib [--limit N] # scrape into raw_jobs
+python -m pipeline extract [--source cib] [--limit N]  # LLM-label queued postings into jobs
+python -m data_collectors.reparse [--source cib] [--dry-run]   # re-derive description/hash from stored raw pages
+python -m transformers.extractor --retry-review     # re-queue needs_review rows the current prompt hasn't failed on
+python -m transformers.extractor --reextract-derived  # recompute years/education/certs after a DERIVED_VERSION bump (no LLM)
+python -m pytest -q                                 # all tests; one test: pytest tests/test_taleo.py::test_name
 ```
 
-`.vscode/launch.json` has a "Debug Extractor" config that runs `transformers.extractor` as a module.
-
-Postgres must be running locally with a database `job_market` (connection settings are in `database/connection.py`). The `raw_jobs` table is not created by code; it needs a unique constraint on `(source, external_id)` for the `ON CONFLICT` insert in `database/db.py`.
+Postgres runs locally with database `job_market` (credentials in `database/connection.py`). Tests use a separate scratch database `job_market_test` (credentials in `tests/conftest.py`); DB tests skip if it is unreachable. The `committing_db` fixture truncates its tables, so it refuses to run on any other database. Pipeline logs go to the console and `logs/pipeline.log`.
 
 ## Architecture
 
-The pipeline is three stages, coordinated through the `raw_jobs.parse_status` column rather than by passing data in memory:
+Three stages, coordinated through the `raw_jobs.parse_status` column. Everything lives in the `public` schema.
 
-1. **Collect** (`data_collectors/cib_collector.py`, driven by `pipeline.py`): POSTs to the Taleo `searchjobs` REST endpoint to page through listings (id, title, location), then GETs each `jobdetail.ftl` page. The description lives URL-encoded in the `initialHistory` hidden input; `clean_description` decodes it, slices out the section starting at "Job Purpose"/"Key Accountabilities" (using the *second* regex match), and converts Taleo's `!|!` separators to newlines. Rows are inserted with `parse_status` = `complete` / `partial` / `failed`.
-2. **Transform** (`transformers/cib.py`): source-specific cleanup of title and location on `complete` rows, intended to set `parse_status = 'cleaned'`. This file is unfinished (the DB update is commented out, `extract()` has no body, and it imports a nonexistent `extractor.call`), so it does not currently run.
-3. **Extract** (`transformers/extractor.py`): reads rows where `parse_status == READY_STATUS` (currently `"complete"`, so it runs directly after collection, skipping stage 2). For each posting:
-   - `prepare_lines` normalizes text into numbered lines; the LLM returns **line numbers only** per category (purpose / responsibilities with subsections / qualifications / skills / headings / ignore / wrapped). It never rewrites posting text.
-   - `assign`/`convert` check that every line is assigned exactly once, re-file heading-like lines with `HEADING_RX`, join wrapped lines, and flag too much ignored text. If a check fails, the problems go back to the model on retry (`ATTEMPTS`).
-   - `transformers/qualifications.py` (`parse_qualifications`) derives `min_yoe`, `max_yoe`, `education_level`, and `certifications` from the qualification lines with regex only (English + Arabic, Arabic-Indic digits).
-   - Success: upsert into `jobs` (keyed by `raw_job_id`), set raw status `extracted`. Failed checks: write `extraction_failures`, set `needs_review`. API errors leave the row untouched for the next run; it stops after `MAX_CONSECUTIVE_ERRORS`. Commits after every posting.
+1. **Collect** (`pipeline.py` -> `data_collectors/`): `registry.py` maps a source name to a collector (`Collector` protocol in `base.py`, yielding `RawJob`s). `taleo.py` is a generic Oracle Taleo collector (CIB is one config entry): it pages the `searchjobs` endpoint, GETs each `jobdetail.ftl`, and cuts the description out of the page-state input `initialHistory` (the `!*!`-prefixed tokens, each present twice; Taleo escapes and a cut-off trailing tag are cleaned). `http.py` gives every request a timeout, retry with backoff and a delay. A failed fetch is `failed`, a page with no description is `partial`, otherwise `complete`; one bad job never stops the run.
+2. **Raw upsert** (`database/db.py`, `database/hashing.py`): `upsert_raw_jobs` is idempotent. `content_hash` is sha256 of the normalized *description only*. `decide()` holds the rules: unknown posting is inserted; same text only bumps `last_seen_at`; edited text is re-queued (`complete`) once; a failed/partial fetch never overwrites good data; a partial row is recovered when a description appears. It does not commit; the caller does.
+3. **Extract** (`transformers/extractor.py`): `run()` claims one `complete` row at a time (`FOR UPDATE SKIP LOCKED`, status `extracting`; claims older than 30 min are released as crashed runs), then either reuses the labels of an already-extracted posting with the same `content_hash` (same `PROMPT_VERSION` and `DERIVED_VERSION`, sets `jobs.duplicate_of`, no LLM call) or calls the model.
+   - `prepare_lines` numbers the posting's lines; the LLM returns **line numbers only** per category (purpose / responsibilities with subsections / qualifications / skills / headings / ignore / wrapped), never posting text.
+   - `assign`/`convert` check every line is assigned exactly once, re-file heading-like lines with `HEADING_RX`, join wrapped lines and flag too much ignored text. Problems go back to the model on retry (`ATTEMPTS`). An API error (anything raised by the call except `ValueError`) releases the claim so the next run retries; five in a row stop the run.
+   - `qualifications.py` derives `min_yoe`, `max_yoe`, `education_level`, `certifications` from the qualification lines with regex only (English + Arabic).
+   - Success: upsert into `jobs` (keyed by `raw_job_id`, with `content_hash`) and set raw status `extracted`. Failed checks: `extraction_failures` (with `prompt_version`) and `needs_review`. One commit per posting.
+   - `transformers/cleaning.py` cleans title/location per source when saving into `jobs`; `raw_jobs` keeps the text as scraped.
 
-Per-source behaviour in the extractor goes in `SOURCE_OMIT` (sections the prompt should ignore). `PROMPT_VERSION` and `DERIVED_VERSION` are stored on each `jobs` row, so bump them when changing the prompt or the qualification parser.
+Per-source extractor behaviour goes in `SOURCE_OMIT` (sections the prompt should ignore) and `cleaning.CLEANERS`. `PROMPT_VERSION` and `DERIVED_VERSION` are stored on every `jobs` row, so bump them when changing the prompt or the qualification parser. A prompt bump stops reuse of old extractions; `--retry-review` then re-queues earlier failures.
+
+`raw_jobs.description` is derived from `description_raw`; after a parser change run `data_collectors.reparse`. It re-queues only `partial` rows and `needs_review` rows whose text changed, never `extracted` ones.
 
 ## Gotchas
 
 - The local package `transformers/` shadows the HuggingFace `transformers` library if it's installed.
-- `database/connection.get_connection()` caches one global connection but only returns it on the first call (later calls return `None`), and `extractor.run()` closes it at the end.
-- `cib_collector.get_job_id_title_location` changes the module-level `param["pageNo"]`, so calling it twice in one process starts from the wrong page.
-- `RAW_COPY` in the extractor maps `raw_jobs.collected_at` -> `jobs.first_seen_at`; that column has to exist in `raw_jobs`.
-- `main.py` is a gitignored scratch file for testing the description parser.
+- `get_connection()` returns one cached connection (reconnecting if it was closed); callers must not assume they own it. `run()` and `upsert_raw_jobs()` take a `conn` argument for tests.
+- Taleo's listing `totalCount` can be one more than the postings it actually returns; paging follows the responses, not the count.
+- Neither the listing nor the detail page has a posting date, so `date_posted` is always NULL.
+- Credentials (Postgres password, DeepSeek key in `make_llm()`) are hard-coded on purpose while the repo is private; remove them before it goes public.
+- Compiled `__pycache__/*.pyc` files are still tracked in git; `.gitignore` only covers new ones.
+- `main.py` is a gitignored scratch file. Tables `*_backup_20261205` are a pre-reparse copy of `raw_jobs`, `jobs` and `extraction_failures`; drop them once reviewed.
 
 # Egypt Job Market Pipeline
 Goal: collect Egyptian job postings from many sources, extract structured
