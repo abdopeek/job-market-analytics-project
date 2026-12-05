@@ -1,6 +1,9 @@
 from data_collectors.registry import get_collector
-import database.db as db
+from database.connection import get_connection
+from database.db import upsert_raw_jobs
 
-compiled_jobs = [job.to_dict() for job in get_collector("cib").collect()]
-db.insert_jobs(compiled_jobs)
-print("Inserted into database, pipeline complete")
+jobs = list(get_collector("cib").collect())
+conn = get_connection()
+counts = upsert_raw_jobs(conn, jobs)
+conn.commit()
+print(f"Collection complete: {dict(counts)}")
