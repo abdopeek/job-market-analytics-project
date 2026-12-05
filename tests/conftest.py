@@ -18,6 +18,26 @@ def _test_db_ready():
 
 
 @pytest.fixture
+def committing_db(_test_db_ready):
+    """For code that commits (like the extractor's run()) or needs several connections. Empties the
+    pipeline tables before and after the test. Only ever touches the scratch test database."""
+    conn = psycopg2.connect(**TEST_DB)
+
+    def wipe():
+        cur = conn.cursor()
+        cur.execute("SELECT current_database()")
+        assert cur.fetchone()[0] == "job_market_test", "refusing to truncate a non-test database"
+        cur.execute("TRUNCATE raw_jobs, jobs, extraction_failures RESTART IDENTITY")
+        conn.commit()
+
+    wipe()
+    yield conn
+    conn.rollback()
+    wipe()
+    conn.close()
+
+
+@pytest.fixture
 def db(_test_db_ready):
     """A connection whose changes are rolled back after each test, so tests never leave data behind."""
     conn = psycopg2.connect(**TEST_DB)

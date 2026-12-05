@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS raw_jobs (
 
 ALTER TABLE raw_jobs
   ADD COLUMN IF NOT EXISTS content_hash TEXT,           -- sha256 of the normalized posting text
-  ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ DEFAULT now();
+  ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ DEFAULT now(),
+  ADD COLUMN IF NOT EXISTS claimed_at   TIMESTAMPTZ;     -- set while a run is extracting the row (parse_status = 'extracting')
 
 CREATE INDEX IF NOT EXISTS raw_jobs_parse_status_idx ON raw_jobs (parse_status);
 CREATE INDEX IF NOT EXISTS raw_jobs_content_hash_idx ON raw_jobs (content_hash);
