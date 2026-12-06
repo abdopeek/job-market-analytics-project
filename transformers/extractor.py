@@ -6,6 +6,7 @@ from collections import Counter
 
 from openai import OpenAI
 from transformers.cleaning import clean_fields
+from transformers.prompts import NoPromptError, PROMPTS, get_prompt, registered_sources
 from transformers.qualifications import parse_qualifications, DERIVED_VERSION
 
 log = logging.getLogger(__name__)
@@ -15,7 +16,6 @@ MODEL = "deepseek-v4-flash"
 MAX_TOKENS = 1500
 THINKING_OFF = {"thinking": {"type": "disabled"}}
 
-PROMPT_VERSION = 'v1'
 READY_STATUS = "complete"          # must equal the parse_status your transformer sets when it is done
 DONE_STATUS = "extracted"       # set on raw_jobs after a successful save
 REVIEW_STATUS = "needs_review"  # set on raw_jobs when the model's answer failed the checks
@@ -23,48 +23,6 @@ MAX_CONSECUTIVE_ERRORS = 5
 
 ATTEMPTS = 2
 MAX_IGNORED_SHARE = 0.5
-
-SOURCE_OMIT = {
-    "cib": ["Compliance", "Policies, Processes and Procedures", "Day-to-day operations"]
-}
-
-SYSTEM_TEMPLATE = """You label the lines of a job posting. The posting is given as numbered lines like "[12] text". It can be from any industry and written in English, Arabic or a mix of both.
- 
-Assign EVERY line number to exactly one category:
-- purpose: the role summary or overview paragraph.
-- responsibilities: duties and day-to-day tasks, grouped under their small heading when there is one.
-- qualifications: education, years of experience, certifications, licenses.
-- skills: technical skills, tools, languages, soft skills, competencies.
-- headings: lines that are only a section title (for example "Job Purpose", "Requirements", "Skills").
-- ignore: everything that is not about the role itself: equal-opportunity statements, benefits, salary, company marketing, application instructions, contact details, page noise__EXTRA_OMIT__.
- 
-Rules:
-- A section title is ALWAYS a "headings" line, even when it comes right after the purpose paragraph. purpose is only the paragraph itself, never the title above or below it.
-- Section titles vary ("Key Accountabilities", "What you'll do", "Duties", "Who you are", ...). Judge by content, not by the exact wording.
-- Inside responsibilities, a short unnumbered line that names a group of duties (for example "Strategy" or "Reporting") is a subsection heading. Put its line number in "subsection" for the group of lines below it. Duties before any such heading use "subsection": null.
-- A line that continues the previous line (wrapped mid-sentence, starts in lowercase, or the previous line has no ending) goes in "wrapped" AND in the same category as the previous line.
-- If requirements and skills are one combined list, put education, experience and certifications under qualifications and everything else under skills.
-- Never write any posting text. Output line numbers only.
-- Every line number appears exactly once across purpose, responsibilities (including subsection), qualifications, skills, headings and ignore. "wrapped" is the only list that repeats numbers.
- 
-Return only this JSON object:
-{"purpose":[...],"responsibilities":[{"subsection":<number or null>,"lines":[...]}],"qualifications":[...],"skills":[...],"headings":[...],"ignore":[...],"wrapped":[...]}
- 
-Example input:
-[1] Job Purpose:
-[2] To manage the branch cash operations.
-[3] Key Accountabilities
-[4] Reporting
-[5] 1. Raise issues to the supervisor
-[6] 2. Prepare the monthly exception report in
-[7] a timely manner
-[8] Qualifications
-[9] Bachelor's degree in commerce
-[10] Good command of English and Arabic
- 
-Example output:
-{"purpose":[2],"responsibilities":[{"subsection":4,"lines":[5,6,7]}],"qualifications":[9],"skills":[10],"headings":[1,3,8],"ignore":[],"wrapped":[7]}"""
-
 
 # Safety net: section titles the model files as content get moved to headings
 HEADING_RX = re.compile(
@@ -79,11 +37,8 @@ HEADING_RX = re.compile(
 
 
 def build_system(source):
-    omit = SOURCE_OMIT.get(source, [])
-    extra_omit = ""
-    if omit:
-        extra_omit = (f". Also ignore any section titled {', '.join(repr(o) for o in omit)} (its heading line and every line under it)")
-    return SYSTEM_TEMPLATE.replace("__EXTRA_OMIT__", extra_omit)
+    """The system prompt for a source. Raises NoPromptError if the source has no registered prompt."""
+    return get_prompt(source).system()
 
 
 def make_llm():
@@ -302,24 +257,35 @@ def release_stale_claims(cur):
     return cur.rowcount
 
 
-def count_ready(cur, source=None):
-    sql, params = f"SELECT count(*) FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s", [READY_STATUS]
+def eligible_sources(source=None):
+    """Sources the extractor may work on: the requested one, or every source that has a prompt.
+    A source without a prompt is never touched, so it can't be labeled with another source's prompt."""
     if source:
-        sql += " AND source = %s"
-        params.append(source)
-    cur.execute(sql, params)
+        get_prompt(source)                  # raises NoPromptError with a helpful message
+        return [source]
+    return registered_sources()
+
+
+def count_ready(cur, source=None):
+    cur.execute(f"SELECT count(*) FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s AND source = ANY(%s)",
+                (READY_STATUS, eligible_sources(source)))
     return cur.fetchone()[0]
+
+
+def count_without_prompt(cur):
+    """Queued rows that are waiting for their source to get a prompt."""
+    cur.execute(f"SELECT source, count(*) FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s AND source <> ALL(%s) "
+                "GROUP BY source ORDER BY source", (READY_STATUS, registered_sources()))
+    return dict(cur.fetchall())
 
 
 def claim_next(cur, source=None, skip_ids=()):
     """Atomically take the next ready row (lowest id) and mark it 'extracting'. Rows another run has
     claimed are skipped, so two runs never send the same posting to the model. None when the queue is empty."""
     sql = (f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s, claimed_at = now() WHERE {RAW_ID} = ("
-           f"SELECT {RAW_ID} FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s AND {RAW_ID} <> ALL(%s)")
-    params = [CLAIMED_STATUS, READY_STATUS, list(skip_ids)]
-    if source:
-        sql += " AND source = %s"
-        params.append(source)
+           f"SELECT {RAW_ID} FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s AND {RAW_ID} <> ALL(%s) "
+           "AND source = ANY(%s)")
+    params = [CLAIMED_STATUS, READY_STATUS, list(skip_ids), eligible_sources(source)]
     sql += (f" ORDER BY {RAW_ID} FOR UPDATE SKIP LOCKED LIMIT 1) "
             f"RETURNING {RAW_ID}, {RAW_DESC}, content_hash, {', '.join(RAW_COPY)}")
     cur.execute(sql, params)
@@ -341,14 +307,15 @@ def backfill_job_hashes(cur):
                 f"WHERE r.{RAW_ID} = j.raw_job_id AND j.content_hash IS NULL AND r.content_hash IS NOT NULL")
 
 
-def find_reusable(cur, content_hash, job_id):
-    """An original (not itself a reuse) extraction of the same text, made with the current prompt and
-    derivation versions. None when there isn't one, so a version bump re-extracts."""
+def find_reusable(cur, content_hash, job_id, source, prompt_version):
+    """An original (not itself a reuse) extraction of the same text from the same source, made with the
+    given prompt version and the current derivation version. None when there isn't one, so a version
+    bump re-extracts."""
     cur.execute(
         f"SELECT raw_job_id, {', '.join(EXTRACTED_COLS)} FROM {FINAL_TABLE} "
-        "WHERE content_hash = %s AND prompt_version = %s AND derived_version = %s "
+        "WHERE content_hash = %s AND source = %s AND prompt_version = %s AND derived_version = %s "
         "AND duplicate_of IS NULL AND raw_job_id <> %s ORDER BY raw_job_id LIMIT 1",
-        (content_hash, PROMPT_VERSION, DERIVED_VERSION, job_id))
+        (content_hash, source, prompt_version, DERIVED_VERSION, job_id))
     row = cur.fetchone()
     return dict(zip(["raw_job_id", *EXTRACTED_COLS], row)) if row else None
 
@@ -365,7 +332,7 @@ def _upsert_job(cur, values):
     )
 
 
-def save_job(cur, job_id, copied, parsed, content_hash=None):
+def save_job(cur, job_id, copied, parsed, prompt_version, content_hash=None):
     d = parse_qualifications(parsed["qualifications"])
     _upsert_job(cur, {
         "raw_job_id": job_id,
@@ -380,21 +347,21 @@ def save_job(cur, job_id, copied, parsed, content_hash=None):
         "certifications": json.dumps(d["certifications"]),
         "qual_flags": json.dumps(d["flags"]),
         "derived_version": DERIVED_VERSION,
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": prompt_version,
         "model": MODEL,
         "content_hash": content_hash,
         "duplicate_of": None,
     })
 
 
-def save_reused(cur, job_id, copied, reusable, content_hash):
+def save_reused(cur, job_id, copied, reusable, prompt_version, content_hash):
     """Same text as an already extracted posting: copy its labels, keep this posting's own title/location."""
     values = {"raw_job_id": job_id, **copied}
     for col in EXTRACTED_COLS:
         value = reusable[col]
         values[col] = json.dumps(value, ensure_ascii=False) if col in JSON_COLS else value
     values["purpose"] = values["purpose"] or None
-    values.update(derived_version=DERIVED_VERSION, prompt_version=PROMPT_VERSION,
+    values.update(derived_version=DERIVED_VERSION, prompt_version=prompt_version,
                   content_hash=content_hash, duplicate_of=reusable["raw_job_id"])
     _upsert_job(cur, values)
 
@@ -403,21 +370,25 @@ def clear_failure(cur, job_id):
     cur.execute("DELETE FROM extraction_failures WHERE raw_job_id = %s", (job_id,))
 
 
-def save_failure(cur, job_id, problems):
+def save_failure(cur, job_id, problems, prompt_version):
     cur.execute(
         "INSERT INTO extraction_failures (raw_job_id, problems, prompt_version) VALUES (%s, %s::jsonb, %s) "
         "ON CONFLICT (raw_job_id) DO UPDATE SET problems = EXCLUDED.problems, "
         "prompt_version = EXCLUDED.prompt_version, created_at = now()",
-        (job_id, json.dumps(problems, ensure_ascii=False), PROMPT_VERSION))
+        (job_id, json.dumps(problems, ensure_ascii=False), prompt_version))
 
 
 def requeue_review(cur):
-    """Put needs_review rows back in the queue, except those the current prompt has already failed on."""
-    cur.execute(
-        f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s WHERE {RAW_STATUS} = %s AND {RAW_ID} NOT IN "
-        "(SELECT raw_job_id FROM extraction_failures WHERE prompt_version = %s)",
-        (READY_STATUS, REVIEW_STATUS, PROMPT_VERSION))
-    return cur.rowcount
+    """Put needs_review rows back in the queue, except those their source's current prompt already
+    failed on. Rows of a source with no prompt stay where they are."""
+    total = 0
+    for source, prompt in PROMPTS.items():
+        cur.execute(
+            f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s WHERE {RAW_STATUS} = %s AND source = %s AND {RAW_ID} NOT IN "
+            "(SELECT raw_job_id FROM extraction_failures WHERE prompt_version = %s)",
+            (READY_STATUS, REVIEW_STATUS, source, prompt.version))
+        total += cur.rowcount
+    return total
 
 
 def reextract_derived(cur):
@@ -439,23 +410,25 @@ def reextract_derived(cur):
 def extract_one(cur, job_id, desc, content_hash, copied, call):
     """Label one claimed posting and write the outcome. Returns (status, detail); the caller commits.
     status: reused | extracted | needs_review | error (an error releases the claim so a later run retries)."""
-    reusable = find_reusable(cur, content_hash, job_id) if content_hash else None
+    source = copied["source"]
+    version = get_prompt(source).version
+    reusable = find_reusable(cur, content_hash, job_id, source, version) if content_hash else None
     if reusable:
-        save_reused(cur, job_id, copied, reusable, content_hash)
+        save_reused(cur, job_id, copied, reusable, version, content_hash)
         clear_failure(cur, job_id)
         set_raw_status(cur, job_id, DONE_STATUS)
         return "reused", reusable["raw_job_id"]
 
-    parsed, status, problems = process(desc, copied.get("source"), call)
+    parsed, status, problems = process(desc, source, call)
     if status == "error":
         release_claim(cur, job_id)
         return "error", problems[0]
     if status == DONE_STATUS:
-        save_job(cur, job_id, copied, parsed, content_hash)
+        save_job(cur, job_id, copied, parsed, version, content_hash)
         clear_failure(cur, job_id)
         set_raw_status(cur, job_id, DONE_STATUS)
         return DONE_STATUS, None
-    save_failure(cur, job_id, problems)               # needs_review: nothing goes into the final table
+    save_failure(cur, job_id, problems, version)    # needs_review: nothing goes into the final table
     set_raw_status(cur, job_id, REVIEW_STATUS)
     return REVIEW_STATUS, problems
 
@@ -476,6 +449,10 @@ def run(limit=None, source=None, conn=None, call=None):
     if limit:
         total = min(total, limit)
     log.info("%d postings to extract", total)
+    if not source:
+        for src, n in count_without_prompt(cur).items():
+            log.warning("%d queued %s posting(s) skipped: no prompt registered for %r in transformers/prompts.py",
+                        n, src, src)
 
     counts, errors_in_a_row, seen = Counter(), 0, set()
     while not limit or len(seen) < limit:
@@ -530,7 +507,7 @@ if __name__ == "__main__":
     ap.add_argument("--source", help="only this source, e.g. cib")
     ap.add_argument("--print-migration", action="store_true", help="print database/schema.sql")
     ap.add_argument("--retry-review", action="store_true",
-                    help="re-queue needs_review rows that the current PROMPT_VERSION has not failed on yet")
+                    help="re-queue needs_review rows that their source's current prompt version has not failed on yet")
     ap.add_argument("--reextract-derived", action="store_true",
                     help="recompute years/education/certifications for older DERIVED_VERSION rows (no LLM) and exit")
     args = ap.parse_args()
