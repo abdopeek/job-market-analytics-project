@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Collects job postings from the Egyptian job market, stores them in PostgreSQL, and turns the free-text descriptions into structured fields for analytics. CIB (Commercial International Bank, via its Taleo careers site) is currently the only source. `analytics/` is an empty placeholder.
+Collects job postings from the Egyptian job market, stores them in PostgreSQL, and turns the free-text descriptions into structured fields for analytics. Sources are listed in `docs/sources.md` (CIB via Taleo, Wuzzuf via sitemap + JSON-LD); only CIB has an extraction prompt so far. `analytics/` is an empty placeholder.
 
 ## Running
 
