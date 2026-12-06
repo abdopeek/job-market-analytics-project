@@ -86,6 +86,15 @@ def test_source_filter(committing_db):
     assert status_of(committing_db, a)[0] == "complete" and status_of(committing_db, b)[0] == "extracted"
 
 
+def test_a_posting_without_a_purpose_stores_null_not_an_empty_string(committing_db):
+    no_purpose = dict(GOOD, purpose=[], ignore=[2])               # line 2 is the purpose paragraph in POSTING
+    first = add_raw(committing_db, "A")
+    second = add_raw(committing_db, "B")                          # same text: will be a reuse
+    ex.run(conn=committing_db, call=FakeLLM(no_purpose))
+    assert job_row(committing_db, first)[2] is None
+    assert job_row(committing_db, second)[2] is None
+
+
 # ── dedup ──
 def test_identical_text_is_extracted_once_and_reused(committing_db):
     first = add_raw(committing_db, "A", title="TELLER - Tanta Branch")
