@@ -1,10 +1,14 @@
 import json
+import logging
 import os
 import re
 from collections import Counter
 
 from openai import OpenAI
+from transformers.cleaning import clean_fields
 from transformers.qualifications import parse_qualifications, DERIVED_VERSION
+
+log = logging.getLogger(__name__)
 
 PROVIDER = "deepseek"
 MODEL = "deepseek-v4-flash"
@@ -153,6 +157,8 @@ def assign(out, n):
         for k in nums:
             if not 1 <= k <= n:
                 raise ValueError(f"line number {k} is out of range")
+            elif owner.get(k) == "subsection" and cat == "headings":
+                pass        # the model often lists a subsection title under headings too; it is still the subsection
             elif k in owner:
                 problem.append(f"line {k} assigned twice ({owner[k]} and {cat})")
             else:
@@ -241,11 +247,17 @@ def process(raw, source, call):
             message += ("\n\nThe previous attempt had the following problems:\n" + "\n".join(f"- {p}" for p in problems) + "\n\nPlease try again.")
 
         try:
-            parsed, problems = convert(lines, parse_json(call(system, message)))
-        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            reply = call(system, message)
+        except ValueError as e:                       # e.g. the reply was cut off: the model gets another try
             parsed, problems = None, [f"{type(e).__name__}: {e}"]
-        except Exception as e:
+            continue
+        except Exception as e:                        # network, key, balance...: not the posting's fault
             return None, "error", [f"{type(e).__name__}: {e}"]
+
+        try:
+            parsed, problems = convert(lines, parse_json(reply))
+        except Exception as e:                        # bad JSON or an unexpected shape is a problem with this
+            parsed, problems = None, [f"{type(e).__name__}: {e}"]   # answer, never an "API error"
 
         if not problems:
             return parsed, DONE_STATUS, []
@@ -253,15 +265,16 @@ def process(raw, source, call):
 
 
 # ───────────────────────────── database ─────────────────────────────
-# Everything below is the part that was missing: read ready rows, call process(), save the result.
+# Claim one ready row at a time, label it (or reuse the labels of an identical posting), save, repeat.
+# raw_jobs.parse_status is the work queue:
+#   complete -> extracting (claimed) -> extracted | needs_review   (or back to complete after an API error)
 
 RAW_TABLE = "raw_jobs"
 RAW_ID = "id"
-RAW_DESC = "description"        # quoted because desc is a reserved word in SQL. Use the column with the CLEANED text.
+RAW_DESC = "description"
 RAW_STATUS = "parse_status"
 
-# raw_jobs column -> final table column. These are copied as-is, so the final table needs no join.
-# Edit the left side to match your real raw_jobs columns.
+# raw_jobs column -> final table column. title and location are cleaned (transformers/cleaning.py) on the way.
 RAW_COPY = {
     "title": "title",
     "company": "company",
@@ -273,56 +286,88 @@ RAW_COPY = {
 FINAL_TABLE = "jobs"
 JSON_COLS = {"responsibilities", "qualifications", "skills", "certifications", "qual_flags"}
 
-MIGRATION = f"""
-CREATE TABLE IF NOT EXISTS {FINAL_TABLE} (raw_job_id INTEGER PRIMARY KEY);   -- same type as raw_jobs.id
+CLAIMED_STATUS = "extracting"
+CLAIM_TIMEOUT_MINUTES = 30      # a claim older than this is a crashed run; its row goes back to the queue
 
-ALTER TABLE {FINAL_TABLE}
-  ADD COLUMN IF NOT EXISTS source           TEXT,
-  ADD COLUMN IF NOT EXISTS title            TEXT,
-  ADD COLUMN IF NOT EXISTS company          TEXT,
-  ADD COLUMN IF NOT EXISTS location         TEXT,
-  ADD COLUMN IF NOT EXISTS first_seen_at    TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS purpose          TEXT,
-  ADD COLUMN IF NOT EXISTS responsibilities JSONB,
-  ADD COLUMN IF NOT EXISTS qualifications   JSONB,
-  ADD COLUMN IF NOT EXISTS skills           JSONB,
-  ADD COLUMN IF NOT EXISTS min_yoe          INTEGER,
-  ADD COLUMN IF NOT EXISTS max_yoe          INTEGER,
-  ADD COLUMN IF NOT EXISTS education_level  TEXT,
-  ADD COLUMN IF NOT EXISTS certifications   JSONB,
-  ADD COLUMN IF NOT EXISTS qual_flags       JSONB,
-  ADD COLUMN IF NOT EXISTS derived_version  TEXT,
-  ADD COLUMN IF NOT EXISTS prompt_version   TEXT,
-  ADD COLUMN IF NOT EXISTS model            TEXT,
-  ADD COLUMN IF NOT EXISTS extracted_at     TIMESTAMPTZ DEFAULT now();
-
--- why a posting ended up as needs_review
-CREATE TABLE IF NOT EXISTS extraction_failures (
-  raw_job_id INTEGER PRIMARY KEY,
-  problems   JSONB,
-  created_at TIMESTAMPTZ DEFAULT now()
-);
-"""
+# what an identical posting can inherit from an already extracted one
+EXTRACTED_COLS = ["purpose", "responsibilities", "qualifications", "skills", "min_yoe", "max_yoe",
+                  "education_level", "certifications", "qual_flags", "model"]
 
 
-def fetch_ready(cur, limit=None, source=None):
-    sql = f"SELECT {RAW_ID}, {RAW_DESC}, {', '.join(RAW_COPY)} FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s"
-    params = [READY_STATUS]
+def release_stale_claims(cur):
+    cur.execute(
+        f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s, claimed_at = NULL "
+        f"WHERE {RAW_STATUS} = %s AND claimed_at < now() - make_interval(mins => %s)",
+        (READY_STATUS, CLAIMED_STATUS, CLAIM_TIMEOUT_MINUTES))
+    return cur.rowcount
+
+
+def count_ready(cur, source=None):
+    sql, params = f"SELECT count(*) FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s", [READY_STATUS]
     if source:
         sql += " AND source = %s"
         params.append(source)
-    sql += f" ORDER BY {RAW_ID}"
-    if limit:
-        sql += " LIMIT %s"
-        params.append(limit)
     cur.execute(sql, params)
-    return cur.fetchall()
+    return cur.fetchone()[0]
 
 
-def save_job(cur, job_id, copied, parsed):
+def claim_next(cur, source=None, skip_ids=()):
+    """Atomically take the next ready row (lowest id) and mark it 'extracting'. Rows another run has
+    claimed are skipped, so two runs never send the same posting to the model. None when the queue is empty."""
+    sql = (f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s, claimed_at = now() WHERE {RAW_ID} = ("
+           f"SELECT {RAW_ID} FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s AND {RAW_ID} <> ALL(%s)")
+    params = [CLAIMED_STATUS, READY_STATUS, list(skip_ids)]
+    if source:
+        sql += " AND source = %s"
+        params.append(source)
+    sql += (f" ORDER BY {RAW_ID} FOR UPDATE SKIP LOCKED LIMIT 1) "
+            f"RETURNING {RAW_ID}, {RAW_DESC}, content_hash, {', '.join(RAW_COPY)}")
+    cur.execute(sql, params)
+    return cur.fetchone()
+
+
+def release_claim(cur, job_id):
+    cur.execute(f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s, claimed_at = NULL "
+                f"WHERE {RAW_ID} = %s AND {RAW_STATUS} = %s", (READY_STATUS, job_id, CLAIMED_STATUS))
+
+
+def set_raw_status(cur, job_id, status):
+    cur.execute(f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s, claimed_at = NULL WHERE {RAW_ID} = %s", (status, job_id))
+
+
+def backfill_job_hashes(cur):
+    """jobs rows extracted before hashing existed learn their posting's hash, so they can be reused."""
+    cur.execute(f"UPDATE {FINAL_TABLE} j SET content_hash = r.content_hash FROM {RAW_TABLE} r "
+                f"WHERE r.{RAW_ID} = j.raw_job_id AND j.content_hash IS NULL AND r.content_hash IS NOT NULL")
+
+
+def find_reusable(cur, content_hash, job_id):
+    """An original (not itself a reuse) extraction of the same text, made with the current prompt and
+    derivation versions. None when there isn't one, so a version bump re-extracts."""
+    cur.execute(
+        f"SELECT raw_job_id, {', '.join(EXTRACTED_COLS)} FROM {FINAL_TABLE} "
+        "WHERE content_hash = %s AND prompt_version = %s AND derived_version = %s "
+        "AND duplicate_of IS NULL AND raw_job_id <> %s ORDER BY raw_job_id LIMIT 1",
+        (content_hash, PROMPT_VERSION, DERIVED_VERSION, job_id))
+    row = cur.fetchone()
+    return dict(zip(["raw_job_id", *EXTRACTED_COLS], row)) if row else None
+
+
+def _upsert_job(cur, values):
     """Insert (or update) one row in the final table. Safe to repeat: raw_job_id is the key."""
+    cols = list(values)
+    placeholders = ", ".join("%s::jsonb" if c in JSON_COLS else "%s" for c in cols)
+    updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols if c != "raw_job_id")
+    cur.execute(
+        f"INSERT INTO {FINAL_TABLE} ({', '.join(cols)}) VALUES ({placeholders}) "
+        f"ON CONFLICT (raw_job_id) DO UPDATE SET {updates}, extracted_at = now()",
+        [values[c] for c in cols],
+    )
+
+
+def save_job(cur, job_id, copied, parsed, content_hash=None):
     d = parse_qualifications(parsed["qualifications"])
-    values = {
+    _upsert_job(cur, {
         "raw_job_id": job_id,
         **copied,                                    # title, company, location, source, first_seen_at
         "purpose": parsed["purpose"],
@@ -337,77 +382,170 @@ def save_job(cur, job_id, copied, parsed):
         "derived_version": DERIVED_VERSION,
         "prompt_version": PROMPT_VERSION,
         "model": MODEL,
-    }
-    cols = list(values)
-    placeholders = ", ".join("%s::jsonb" if c in JSON_COLS else "%s" for c in cols)
-    updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols if c != "raw_job_id")
-    cur.execute(
-        f"INSERT INTO {FINAL_TABLE} ({', '.join(cols)}) VALUES ({placeholders}) "
-        f"ON CONFLICT (raw_job_id) DO UPDATE SET {updates}, extracted_at = now()",
-        [values[c] for c in cols],
-    )
+        "content_hash": content_hash,
+        "duplicate_of": None,
+    })
 
 
-def set_raw_status(cur, job_id, status):
-    cur.execute(f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s WHERE {RAW_ID} = %s", (status, job_id))
+def save_reused(cur, job_id, copied, reusable, content_hash):
+    """Same text as an already extracted posting: copy its labels, keep this posting's own title/location."""
+    values = {"raw_job_id": job_id, **copied}
+    for col in EXTRACTED_COLS:
+        value = reusable[col]
+        values[col] = json.dumps(value, ensure_ascii=False) if col in JSON_COLS else value
+    values.update(derived_version=DERIVED_VERSION, prompt_version=PROMPT_VERSION,
+                  content_hash=content_hash, duplicate_of=reusable["raw_job_id"])
+    _upsert_job(cur, values)
+
+
+def clear_failure(cur, job_id):
+    cur.execute("DELETE FROM extraction_failures WHERE raw_job_id = %s", (job_id,))
 
 
 def save_failure(cur, job_id, problems):
     cur.execute(
-        "INSERT INTO extraction_failures (raw_job_id, problems) VALUES (%s, %s::jsonb) "
-        "ON CONFLICT (raw_job_id) DO UPDATE SET problems = EXCLUDED.problems, created_at = now()",
-        (job_id, json.dumps(problems, ensure_ascii=False)))
+        "INSERT INTO extraction_failures (raw_job_id, problems, prompt_version) VALUES (%s, %s::jsonb, %s) "
+        "ON CONFLICT (raw_job_id) DO UPDATE SET problems = EXCLUDED.problems, "
+        "prompt_version = EXCLUDED.prompt_version, created_at = now()",
+        (job_id, json.dumps(problems, ensure_ascii=False), PROMPT_VERSION))
 
 
-def run(limit=None, source=None):
-    """The extraction stage. pipeline.py calls this after the transformer has finished."""
-    from database.connection import get_connection       # your existing helper
+def requeue_review(cur):
+    """Put needs_review rows back in the queue, except those the current prompt has already failed on."""
+    cur.execute(
+        f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s WHERE {RAW_STATUS} = %s AND {RAW_ID} NOT IN "
+        "(SELECT raw_job_id FROM extraction_failures WHERE prompt_version = %s)",
+        (READY_STATUS, REVIEW_STATUS, PROMPT_VERSION))
+    return cur.rowcount
 
-    call = make_llm()
-    conn = get_connection()
+
+def reextract_derived(cur):
+    """Recompute the regex-derived fields (years, education, certifications) from the stored
+    qualification lines of every job made with an older DERIVED_VERSION. No LLM call."""
+    cur.execute(f"SELECT raw_job_id, qualifications FROM {FINAL_TABLE} WHERE derived_version IS DISTINCT FROM %s",
+                (DERIVED_VERSION,))
+    rows = cur.fetchall()
+    for job_id, qualifications in rows:
+        d = parse_qualifications(qualifications or [])
+        cur.execute(
+            f"UPDATE {FINAL_TABLE} SET min_yoe = %s, max_yoe = %s, education_level = %s, "
+            "certifications = %s::jsonb, qual_flags = %s::jsonb, derived_version = %s WHERE raw_job_id = %s",
+            (d["min_yoe"], d["max_yoe"], d["education_level"], json.dumps(d["certifications"]),
+             json.dumps(d["flags"]), DERIVED_VERSION, job_id))
+    return len(rows)
+
+
+def extract_one(cur, job_id, desc, content_hash, copied, call):
+    """Label one claimed posting and write the outcome. Returns (status, detail); the caller commits.
+    status: reused | extracted | needs_review | error (an error releases the claim so a later run retries)."""
+    reusable = find_reusable(cur, content_hash, job_id) if content_hash else None
+    if reusable:
+        save_reused(cur, job_id, copied, reusable, content_hash)
+        clear_failure(cur, job_id)
+        set_raw_status(cur, job_id, DONE_STATUS)
+        return "reused", reusable["raw_job_id"]
+
+    parsed, status, problems = process(desc, copied.get("source"), call)
+    if status == "error":
+        release_claim(cur, job_id)
+        return "error", problems[0]
+    if status == DONE_STATUS:
+        save_job(cur, job_id, copied, parsed, content_hash)
+        clear_failure(cur, job_id)
+        set_raw_status(cur, job_id, DONE_STATUS)
+        return DONE_STATUS, None
+    save_failure(cur, job_id, problems)               # needs_review: nothing goes into the final table
+    set_raw_status(cur, job_id, REVIEW_STATUS)
+    return REVIEW_STATUS, problems
+
+
+def run(limit=None, source=None, conn=None, call=None):
+    """The extraction stage. Idempotent: only rows still waiting in the queue are touched, each is claimed
+    before the model is called, and a posting whose text was already extracted costs no model call."""
+    from database.connection import get_connection
+
+    conn = conn or get_connection()
+    call = call or make_llm()
     cur = conn.cursor()
-    rows = fetch_ready(cur, limit, source)
-    print(f"{len(rows)} postings to extract")
+    release_stale_claims(cur)
+    backfill_job_hashes(cur)
+    conn.commit()
 
-    counts, errors_in_a_row = Counter(), 0
-    for job_id, desc, *copied_values in rows:
+    total = count_ready(cur, source)
+    if limit:
+        total = min(total, limit)
+    log.info("%d postings to extract", total)
+
+    counts, errors_in_a_row, seen = Counter(), 0, set()
+    while not limit or len(seen) < limit:
+        row = claim_next(cur, source, seen)
+        conn.commit()
+        if row is None:
+            break
+        job_id, desc, content_hash, *copied_values = row
+        seen.add(job_id)
         copied = dict(zip(RAW_COPY.values(), copied_values))
-        parsed, status, problems = process(desc, copied.get("source"), call)
+        copied["title"], copied["location"] = clean_fields(copied["source"], copied["title"], copied["location"])
 
-        if status == "error":                    # API trouble: leave the row alone so the next run retries it
+        try:
+            status, detail = extract_one(cur, job_id, desc, content_hash, copied, call)
+            conn.commit()                            # one posting at a time, so a crash loses nothing
+        except KeyboardInterrupt:
+            conn.rollback()
+            release_claim(cur, job_id)
+            conn.commit()
+            raise
+        except Exception as e:                       # e.g. the database hiccuped: put the row back, keep going
+            conn.rollback()
+            release_claim(cur, job_id)
+            conn.commit()
+            status, detail = "error", f"{type(e).__name__}: {e}"
+
+        if status == "error":
             counts["error"] += 1
             errors_in_a_row += 1
-            print(f"  API error on {job_id}: {problems[0]}")
+            log.error("error on %s: %s", job_id, detail)
             if errors_in_a_row >= MAX_CONSECUTIVE_ERRORS:
-                print("Too many API errors in a row, stopping. Check your key, balance and model name.")
+                log.error("Too many errors in a row, stopping. Check your key, balance and model name.")
                 break
             continue
         errors_in_a_row = 0
-
-        if status == DONE_STATUS:
-            save_job(cur, job_id, copied, parsed)
-            set_raw_status(cur, job_id, DONE_STATUS)
-        else:                                    # needs_review: nothing goes into the final table
-            save_failure(cur, job_id, problems)
-            set_raw_status(cur, job_id, REVIEW_STATUS)
-        conn.commit()                            # one posting at a time, so a crash loses nothing
         counts[status] += 1
-        print(f"\r{sum(counts.values())}/{len(rows)}  {dict(counts)}", end="", flush=True)
+        log.info("%d/%d job %s: %s", sum(counts.values()), total, job_id, status)
 
-    print()
     cur.close()
-    conn.close()
     return counts
 
 
 if __name__ == "__main__":
     import argparse
+    from pathlib import Path
+
+    from database.connection import get_connection
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, help="only process this many postings")
     ap.add_argument("--source", help="only this source, e.g. cib")
-    ap.add_argument("--print-migration", action="store_true", help="print the SQL that creates the tables")
+    ap.add_argument("--print-migration", action="store_true", help="print database/schema.sql")
+    ap.add_argument("--retry-review", action="store_true",
+                    help="re-queue needs_review rows that the current PROMPT_VERSION has not failed on yet")
+    ap.add_argument("--reextract-derived", action="store_true",
+                    help="recompute years/education/certifications for older DERIVED_VERSION rows (no LLM) and exit")
     args = ap.parse_args()
+
     if args.print_migration:
-        print(MIGRATION)
+        print((Path(__file__).resolve().parent.parent / "database" / "schema.sql").read_text(encoding="utf-8"))
+    elif args.reextract_derived:
+        connection = get_connection()
+        cursor = connection.cursor()
+        n = reextract_derived(cursor)
+        connection.commit()
+        print(f"{n} job(s) re-derived with derived_version {DERIVED_VERSION}")
     else:
-        run(limit=args.limit, source=args.source)
+        connection = get_connection()
+        if args.retry_review:
+            cursor = connection.cursor()
+            print(f"{requeue_review(cursor)} needs_review row(s) re-queued")
+            connection.commit()
+        print(dict(run(limit=args.limit, source=args.source, conn=connection)))
