@@ -370,7 +370,7 @@ def save_job(cur, job_id, copied, parsed, content_hash=None):
     _upsert_job(cur, {
         "raw_job_id": job_id,
         **copied,                                    # title, company, location, source, first_seen_at
-        "purpose": parsed["purpose"],
+        "purpose": parsed["purpose"] or None,        # postings with no purpose section: NULL, not ''
         "responsibilities": json.dumps(parsed["responsibilities"], ensure_ascii=False),
         "qualifications": json.dumps(parsed["qualifications"], ensure_ascii=False),
         "skills": json.dumps(parsed["skills"], ensure_ascii=False),
@@ -393,6 +393,7 @@ def save_reused(cur, job_id, copied, reusable, content_hash):
     for col in EXTRACTED_COLS:
         value = reusable[col]
         values[col] = json.dumps(value, ensure_ascii=False) if col in JSON_COLS else value
+    values["purpose"] = values["purpose"] or None
     values.update(derived_version=DERIVED_VERSION, prompt_version=PROMPT_VERSION,
                   content_hash=content_hash, duplicate_of=reusable["raw_job_id"])
     _upsert_job(cur, values)

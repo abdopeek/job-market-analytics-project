@@ -23,6 +23,24 @@ def test_years_of_experience(line, expected):
     assert yoe(line) == expected
 
 
+# real CIB lines that the first version of the parser missed (all gave min_yoe = None)
+@pytest.mark.parametrize("line, expected", [
+    ("3-5 (5-8 for the senior) years of work experience in Information Security", (3, 5)),
+    ("3-5 (5-8 for the senior) years of proven experience in security domains", (3, 5)),
+    ("From 0- 3 of experience in a similar position.", (0, 3)),
+    ("Minimum 4 – 6 for underwriters of lending experience to SME/Midcap segment,", (4, 6)),
+    ("Minimum 2 - 3 years of experience preferably with banking background", (2, 3)),
+    ("For Wealth Manager: Minimum 3 – 5 years of experience in a sales/financial position", (3, 5)),
+])
+def test_real_lines_with_odd_year_formats(line, expected):
+    assert yoe(line) == expected
+
+
+def test_a_range_without_a_unit_needs_the_word_experience_nearby():
+    assert yoe("Handle 4 - 6 branches in the area") == (None, None)
+    assert yoe("Team of 3 - 5 people, strong communication") == (None, None)
+
+
 def test_age_requirements_are_not_experience():
     assert yoe("Age between 25 and 30 years old") == (None, None)
 
@@ -64,6 +82,19 @@ def test_lowest_level_is_the_minimum():
 def test_a_plus_does_not_set_the_minimum():
     r = parse_qualifications(["Bachelor's degree", "Master's is a plus"])
     assert r["education_level"] == "bachelor"
+
+
+@pytest.mark.parametrize("line", [
+    "Bachelor’s degree of Commerce, Business Administration, Accounting, or its equivalent, MBA and CFA is a plus",
+    "Bachelor’s degree of Commerce, Business Administration, Accounting, or its equivalent ( MBA and CFA is a plus)",
+])
+def test_a_requirement_followed_by_a_soft_extra_still_counts(line):
+    # real CIB lines: the whole line used to be skipped because it contains "is a plus"
+    assert parse_qualifications([line])["education_level"] == "bachelor"
+
+
+def test_a_line_that_is_only_soft_is_still_ignored():
+    assert parse_qualifications(["MBA is a plus"])["education_level"] is None
 
 
 def test_bare_degree_assumes_bachelor_with_flag():
