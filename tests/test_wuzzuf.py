@@ -1,0 +1,165 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from data_collectors.base import COMPLETE, FAILED, PARTIAL
+from data_collectors.http import HttpError
+from data_collectors.registry import get_collector
+from data_collectors.wuzzuf import (WuzzufCollector, find_job_posting, html_to_text, parse_description,
+                                    parse_location, posting_id)
+
+FIXTURES = Path(__file__).parent / "fixtures" / "wuzzuf"
+BASE = "https://wuzzuf.net"
+ENGINEER = "mjbvfa4n12yw"
+ENGINEER_URL = f"{BASE}/jobs/p/{ENGINEER}-technical-office-engineer-mobica-giza-egypt"
+
+
+def fixture(name):
+    return (FIXTURES / name).read_text(encoding="utf-8")
+
+
+def raw_of(name):
+    """What the collector stores in description_raw for a fixture page."""
+    return json.dumps(find_job_posting(fixture(name)), ensure_ascii=False)
+
+
+def page_with(posting):
+    return f'<html><script type="application/ld+json">{json.dumps(posting)}</script></html>'
+
+
+# ── parsing real (trimmed) pages ──
+def test_standard_posting_fields():
+    c = WuzzufCollector(http=None, cache_dir="unused")
+    job = c.build_job(ENGINEER, ENGINEER_URL, raw_of("standard_engineer.html"))
+    assert (job.title, job.company, job.location) == ("Technical Office Engineer", "Mobica", "Mohandessin, Giza")
+    assert job.date_posted == "2026-10-07"
+    assert job.parse_status == COMPLETE
+    assert job.description.startswith("Job Description\nPrepare and review shop drawings")
+    assert "Job Requirements" in job.description
+    assert "<" not in job.description                         # no leftover HTML
+
+
+def test_page_has_other_json_ld_blocks_but_we_pick_the_job_posting():
+    assert find_job_posting(fixture("with_salary.html"))["@type"] == "JobPosting"
+
+
+def test_confidential_company_is_kept_as_is():
+    job = WuzzufCollector(http=None, cache_dir="x").build_job("fr6rpgy2vyfj", "u", raw_of("confidential_company.html"))
+    assert job.company == "Confidential"
+
+
+def test_html_to_text_does_not_read_wrapped_bullets_twice_or_split_inline_tags():
+    html = "<h1>H</h1><ul><li><p>Use <strong>Excel</strong>, well.</p></li><li>Plain\xa0bullet</li></ul>"
+    assert html_to_text(html) == "H\nUse Excel, well.\nPlain bullet"
+
+
+# ── missing fields / empty / closed ──
+def test_missing_fields_become_none_not_errors():
+    raw = json.dumps({"@type": "JobPosting", "description": "<p>Do the work</p>"})
+    job = WuzzufCollector(http=None, cache_dir="x").build_job("abc", "u", raw)
+    assert (job.title, job.company, job.location, job.date_posted) == (None, None, None, None)
+    assert (job.description, job.parse_status) == ("Do the work", COMPLETE)
+
+
+@pytest.mark.parametrize("raw", [None, "", "not json", "[]", json.dumps({"description": "  <p> </p> "})])
+def test_no_usable_description_is_partial(raw):
+    assert parse_description(raw) is None
+    assert WuzzufCollector(http=None, cache_dir="x").build_job("abc", "u", raw).parse_status == PARTIAL
+
+
+def test_a_failed_fetch_is_failed():
+    assert WuzzufCollector(http=None, cache_dir="x").build_job("abc", "u", None, fetched=False).parse_status == FAILED
+
+
+@pytest.mark.parametrize("posting, expected", [
+    ({}, None),
+    ({"jobLocation": {"address": {"addressRegion": "Cairo"}}}, "Cairo"),
+    ({"jobLocation": [{"address": {"addressLocality": "Maadi", "addressRegion": "Cairo"}},
+                      {"address": {"addressLocality": "Maadi", "addressRegion": "Cairo"}},
+                      {"address": {"addressRegion": "Giza"}}]}, "Maadi, Cairo; Giza"),
+])
+def test_parse_location(posting, expected):
+    assert parse_location(posting) == expected
+
+
+def test_posting_id():
+    assert posting_id(ENGINEER_URL) == ENGINEER
+    assert posting_id(f"{BASE}/jobs/p/{ENGINEER}") == ENGINEER
+    assert posting_id(f"{BASE}/jobs/careers/x-Egypt-1") is None
+
+
+# ── collector with a fake network ──
+class FakeHttp:
+    """get_text serves the sitemaps; request serves posting pages: id -> html, an Exception, or a redirect."""
+    def __init__(self, pages=None):
+        self.pages = pages or {}
+        self.texts = {f"{BASE}/{n}": fixture(n) for n in ("sitemap.xml", "sitemap-job-1.xml", "sitemap-job-2.xml")}
+        self.requested = []
+
+    def get_text(self, url):
+        self.requested.append(url)
+        if url not in self.texts:
+            raise HttpError(f"no such sitemap {url}")
+        return self.texts[url]
+
+    def request(self, method, url):
+        self.requested.append(url)
+        result = self.pages.get(posting_id(url))
+        if isinstance(result, Exception):
+            raise result
+        if isinstance(result, tuple):                        # ("redirect", final_url)
+            return SimpleNamespace(url=result[1], text="<html>some other job</html>")
+        return SimpleNamespace(url=url, text=result or "<html>no posting here</html>")
+
+
+def collector(tmp_path, http):
+    return WuzzufCollector(http=http, cache_dir=tmp_path)
+
+
+def test_list_jobs_reads_every_job_sitemap_and_dedupes(tmp_path):
+    http = FakeHttp()
+    ids = [i for i, _ in collector(tmp_path, http).list_jobs()]
+    # 3 + 2 new ids; the repeated posting in sitemap 2 is kept once; learning/saudi/template sitemaps are skipped
+    assert ids == [ENGINEER, "eshexv43s49q", "xlbkr2r6fuze", "i6ykkjhcg00c", "kludp5r2mkvo"]
+    assert http.requested == [f"{BASE}/sitemap.xml", f"{BASE}/sitemap-job-1.xml", f"{BASE}/sitemap-job-2.xml"]
+
+
+def test_a_failing_sitemap_page_keeps_the_others(tmp_path):
+    http = FakeHttp()
+    del http.texts[f"{BASE}/sitemap-job-2.xml"]
+    assert len(collector(tmp_path, http).list_jobs()) == 3
+
+
+def test_collect_sets_status_from_what_happened(tmp_path):
+    http = FakeHttp({
+        ENGINEER: fixture("standard_engineer.html"),
+        "eshexv43s49q": HttpError("boom"),                                   # fetch failed
+        "xlbkr2r6fuze": ("redirect", f"{BASE}/jobs/p/other123456-x"),      # closed: sent to another job
+        # i6ykkjhcg00c: page without a posting block
+    })
+    jobs = {j.external_id: j for j in collector(tmp_path, http).collect(limit=4)}
+    assert [jobs[i].parse_status for i in (ENGINEER, "eshexv43s49q", "xlbkr2r6fuze", "i6ykkjhcg00c")] == \
+           [COMPLETE, FAILED, PARTIAL, PARTIAL]
+    assert jobs["xlbkr2r6fuze"].title is None            # the other job's data was NOT stored under this id
+    assert jobs[ENGINEER].source == "wuzzuf"
+
+
+def test_pages_are_cached_so_a_posting_is_fetched_once(tmp_path):
+    http = FakeHttp({ENGINEER: fixture("standard_engineer.html")})
+    c = collector(tmp_path, http)
+    first = list(c.collect(limit=1))[0]
+    second = list(c.collect(limit=1))[0]
+    assert http.requested.count(ENGINEER_URL) == 1
+    assert (first.description, first.description_raw) == (second.description, second.description_raw)
+
+
+def test_parse_page_matches_what_collect_stored(tmp_path):
+    http = FakeHttp({ENGINEER: fixture("standard_engineer.html")})
+    job = list(collector(tmp_path, http).collect(limit=1))[0]
+    assert WuzzufCollector.parse_page(job.description_raw) == job.description    # what reparse relies on
+
+
+def test_registry_builds_wuzzuf():
+    assert get_collector("wuzzuf").source == "wuzzuf"
