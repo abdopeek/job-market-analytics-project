@@ -5,8 +5,12 @@ import pytest
 from conftest import TEST_DB
 from test_extractor import GOOD, POSTING
 
+from dataclasses import replace
+
 from database.hashing import content_hash
 from transformers import extractor as ex
+from transformers import prompts
+from transformers.prompts import NoPromptError, SourcePrompt, get_prompt
 
 OTHER_POSTING = POSTING.replace("branch cash operations", "branch lending operations")
 
@@ -14,13 +18,24 @@ OTHER_POSTING = POSTING.replace("branch cash operations", "branch lending operat
 class FakeLLM:
     """Counts calls and answers with a scripted reply (or raises it)."""
     def __init__(self, reply=GOOD):
-        self.reply, self.calls = reply, 0
+        self.reply, self.calls, self.systems = reply, 0, []
 
     def __call__(self, system, user):
         self.calls += 1
+        self.systems.append(system)
         if isinstance(self.reply, Exception):
             raise self.reply
         return self.reply if isinstance(self.reply, str) else json.dumps(self.reply)
+
+
+def bump_prompt(monkeypatch, source, version="v2"):
+    monkeypatch.setitem(prompts.PROMPTS, source, replace(prompts.PROMPTS[source], version=version))
+
+
+def add_prompt(monkeypatch, source, marker="", version="v1"):
+    """Register a second source's prompt for the duration of a test."""
+    template = prompts.CIB_TEMPLATE + (f"\n{marker}" if marker else "")
+    monkeypatch.setitem(prompts.PROMPTS, source, SourcePrompt(source, version, template))
 
 
 def add_raw(conn, external_id, text=POSTING, status="complete", title="TELLER - Tanta Branch",
@@ -56,7 +71,7 @@ def test_run_extracts_a_ready_row_with_cleaned_title_and_location(committing_db)
     title, location, purpose, _, edu, dup, h, prompt, resp = job_row(committing_db, rid)
     assert (title, location) == ("TELLER", "Gharbia")            # cleaned in jobs ...
     assert purpose.startswith("To manage") and edu == "bachelor" and dup is None
-    assert h == content_hash(POSTING) and prompt == ex.PROMPT_VERSION
+    assert h == content_hash(POSTING) and prompt == get_prompt("cib").version
     assert status_of(committing_db, rid) == ("extracted", None)
     cur = committing_db.cursor()
     cur.execute("SELECT title, location FROM raw_jobs WHERE id = %s", (rid,))
@@ -79,7 +94,8 @@ def test_limit_only_processes_that_many(committing_db):
     assert [status_of(committing_db, i)[0] for i in ids] == ["extracted", "extracted", "complete"]
 
 
-def test_source_filter(committing_db):
+def test_source_filter(committing_db, monkeypatch):
+    add_prompt(monkeypatch, "other")
     a = add_raw(committing_db, "A", source="cib")
     b = add_raw(committing_db, "B", source="other", text=OTHER_POSTING)
     ex.run(source="other", conn=committing_db, call=FakeLLM())
@@ -113,7 +129,7 @@ def test_identical_text_is_extracted_once_and_reused(committing_db):
 def test_a_new_prompt_version_does_not_reuse_old_extractions(committing_db, monkeypatch):
     add_raw(committing_db, "A")
     ex.run(conn=committing_db, call=FakeLLM())
-    monkeypatch.setattr(ex, "PROMPT_VERSION", "v2")
+    bump_prompt(monkeypatch, "cib")
     rid = add_raw(committing_db, "B")
     llm = FakeLLM()
     ex.run(conn=committing_db, call=llm)
@@ -161,7 +177,7 @@ def test_bad_model_answers_become_needs_review_with_a_failure_record(committing_
     cur = committing_db.cursor()
     cur.execute("SELECT prompt_version, problems FROM extraction_failures WHERE raw_job_id = %s", (rid,))
     version, problems = cur.fetchone()
-    assert version == ex.PROMPT_VERSION and problems
+    assert version == get_prompt("cib").version and problems
 
 
 def test_retry_review_waits_for_a_newer_prompt_then_success_clears_the_failure(committing_db, monkeypatch):
@@ -170,7 +186,7 @@ def test_retry_review_waits_for_a_newer_prompt_then_success_clears_the_failure(c
     cur = committing_db.cursor()
 
     assert ex.requeue_review(cur) == 0                            # same prompt already failed: do not loop
-    monkeypatch.setattr(ex, "PROMPT_VERSION", "v2")
+    bump_prompt(monkeypatch, "cib")
     assert ex.requeue_review(cur) == 1
     committing_db.commit()
     assert status_of(committing_db, rid)[0] == "complete"
@@ -238,3 +254,50 @@ def test_reextract_derived_recomputes_only_older_rows_and_needs_no_llm(committin
     committing_db.commit()
     cur.execute("SELECT raw_job_id, min_yoe, education_level, derived_version FROM jobs ORDER BY raw_job_id")
     assert cur.fetchall() == [(1, 3, "bachelor", ex.DERIVED_VERSION), (2, 99, None, ex.DERIVED_VERSION)]
+
+
+# ── one prompt per source ──
+def test_each_source_is_labeled_with_its_own_prompt(committing_db, monkeypatch):
+    add_prompt(monkeypatch, "other", marker="OTHER-SOURCE-MARKER")
+    add_raw(committing_db, "A", source="cib")
+    add_raw(committing_db, "B", source="other", text=OTHER_POSTING)
+    llm = FakeLLM()
+    ex.run(conn=committing_db, call=llm)
+    assert llm.calls == 2
+    with_marker = [s for s in llm.systems if "OTHER-SOURCE-MARKER" in s]
+    assert len(with_marker) == 1 and any("Compliance" in s for s in llm.systems if s not in with_marker)
+
+
+def test_identical_text_from_two_sources_is_never_reused_across_them(committing_db, monkeypatch):
+    add_prompt(monkeypatch, "other")
+    a = add_raw(committing_db, "A", source="cib")
+    b = add_raw(committing_db, "B", source="other")               # same text, different source and prompt
+    llm = FakeLLM()
+    counts = ex.run(conn=committing_db, call=llm)
+    assert dict(counts) == {"extracted": 2} and llm.calls == 2
+    assert job_row(committing_db, b)[5] is None
+
+
+def test_rows_of_a_source_with_no_prompt_are_left_alone(committing_db):
+    cib = add_raw(committing_db, "A", source="cib")
+    orphan = add_raw(committing_db, "B", source="nopromptyet", text=OTHER_POSTING)
+    llm = FakeLLM()
+    counts = ex.run(conn=committing_db, call=llm)
+    assert dict(counts) == {"extracted": 1} and llm.calls == 1
+    assert status_of(committing_db, orphan) == ("complete", None)  # waiting for its prompt, not mislabeled
+    assert ex.count_without_prompt(committing_db.cursor()) == {"nopromptyet": 1}
+    with pytest.raises(NoPromptError):
+        ex.run(source="nopromptyet", conn=committing_db, call=llm)
+
+
+def test_requeue_review_uses_each_sources_own_prompt_version(committing_db, monkeypatch):
+    add_prompt(monkeypatch, "other")
+    a = add_raw(committing_db, "A", source="cib")
+    b = add_raw(committing_db, "B", source="other", text=OTHER_POSTING)
+    ex.run(conn=committing_db, call=FakeLLM("not json"))          # both fail under their v1 prompts
+    cur = committing_db.cursor()
+    assert ex.requeue_review(cur) == 0
+    bump_prompt(monkeypatch, "other")                             # only the 'other' prompt changes
+    assert ex.requeue_review(cur) == 1
+    committing_db.commit()
+    assert status_of(committing_db, a)[0] == "needs_review" and status_of(committing_db, b)[0] == "complete"
