@@ -1,7 +1,7 @@
 
 import re
 
-DERIVED_VERSION = "q1"   
+DERIVED_VERSION = "q2"   # q2: ranges without a unit, seniority parentheses, soft phrases judged per clause
 
 
 # Arabic-Indic and Persian digits -> ASCII digits
@@ -30,6 +30,12 @@ _NUM = r"(\d{1,2})(?:\.\d+)?"
 _SEP = r"(?:-|–|—|to|or|and|إلى|الى|أو|او|و)"
 
 _RANGE = re.compile(rf"(?<![\d.]){_NUM}(?!\d)\s*{_SEP}\s*{_NUM}(?!\d)\s*\)?\s*\+?\s*{_UNIT}")
+# a range with no unit, followed within a few words by "experience":
+#   "from 0- 3 of experience", "minimum 4 - 6 for underwriters of lending experience"
+_RANGE_EXP = re.compile(
+    rf"(?<![\d.]){_NUM}(?!\d)\s*{_SEP}\s*{_NUM}(?!\d)(?=(?:\s+[a-z]+){{0,5}}\s+experience\b)")
+# "(5-8 for the senior)": a second, seniority-specific requirement; the main requirement is outside it
+_SENIOR_PAREN = re.compile(r"\([^()]*\d[^()]*\b(?:for|senior|lead|manager)\b[^()]*\)")
 _PLUS = re.compile(rf"(?<![\d.]){_NUM}(?!\d)\s*\+\s*{_UNIT}")
 _SINGLE = re.compile(rf"(?<![\d.]){_NUM}(?!\d)\s*\)?\s*{_UNIT}")
 
@@ -46,7 +52,8 @@ MAX_SANE_YEARS = 40
 def _years_in(text):
     """All (min, max) pairs found in one normalised line. max is None unless a range was given."""
     found = []
-    for rx, is_range in ((_RANGE, True), (_PLUS, False), (_SINGLE, False)):
+    text = _SENIOR_PAREN.sub(" ", text)
+    for rx, is_range in ((_RANGE, True), (_RANGE_EXP, True), (_PLUS, False), (_SINGLE, False)):
         def take(m, is_range=is_range):
             lo = int(m.group(1))
             if is_range:
@@ -74,6 +81,9 @@ _EDU = {
 _EDU_RX = {level: re.compile(rx) for level, rx in _EDU.items()}
 _BARE_DEGREE = re.compile(r"\bdegree\b")
 _SOFT = re.compile(r"\b(?:plus|advantage|asset)\b|ميزة")      # "is a plus" does not set the minimum
+# a line can mix a requirement with a soft extra ("Bachelor's degree, MBA and CFA is a plus"),
+# so softness is judged per clause, not per line
+_CLAUSE_SPLIT = re.compile(r"[,;()]|\.\s")
 
 
 
@@ -122,14 +132,14 @@ def parse_qualifications(items):
     found = set()
     saw_degree = False
     for raw in items:
-        t = normalise(raw)
-        if _SOFT.search(t):
-            continue
-        for level, rx in _EDU_RX.items():
-            if rx.search(t):
-                found.add(level)
-        if _BARE_DEGREE.search(t):
-            saw_degree = True
+        for clause in _CLAUSE_SPLIT.split(normalise(raw)):
+            if _SOFT.search(clause):
+                continue
+            for level, rx in _EDU_RX.items():
+                if rx.search(clause):
+                    found.add(level)
+            if _BARE_DEGREE.search(clause):
+                saw_degree = True
     education = None
     if found:
         education = min(found, key=LEVELS.index)

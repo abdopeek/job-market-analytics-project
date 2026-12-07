@@ -3,6 +3,7 @@ import json
 import pytest
 
 from transformers import extractor as ex
+from transformers.prompts import NoPromptError
 
 POSTING = """Job Purpose:
 To manage the branch cash operations.
@@ -168,4 +169,9 @@ def test_process_short_posting_needs_review_without_calling_llm():
 
 def test_build_system_adds_source_omissions():
     assert "Compliance" in ex.build_system("cib")
-    assert "__EXTRA_OMIT__" not in ex.build_system("unknown-source")
+    assert "__EXTRA_OMIT__" not in ex.build_system("cib")
+
+
+def test_a_source_without_a_prompt_is_refused_not_given_another_sources_prompt():
+    with pytest.raises(NoPromptError, match="unknown-source"):
+        ex.build_system("unknown-source")
