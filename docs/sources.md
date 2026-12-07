@@ -1,0 +1,22 @@
+# Sources
+
+One entry per source: where it comes from, how it is collected, and what it cannot give us.
+
+## CIB (`cib`)
+- URL: https://cibeg.taleo.net (Oracle Taleo careers site, bank postings only)
+- Collected by: `data_collectors/taleo.py`. Pages the `searchjobs` JSON endpoint, then GETs each `jobdetail.ftl`.
+- Known limits: no posting date (`date_posted` is always NULL); one employer only.
+
+## Wuzzuf (`wuzzuf`)
+- URL: https://wuzzuf.net (robots.txt allows generic bots on `/jobs/p/` pages; search and `?filters`/`?q=` URLs are disallowed, so we never use them)
+- Collected by: `data_collectors/wuzzuf.py`.
+  1. `sitemap.xml` -> every `sitemap-job-N.xml` -> posting URLs (~4,900 open postings on 2026-12-06).
+  2. One GET per posting. The page's schema.org `JobPosting` JSON-LD block gives title, company, location, posting date and the description (HTML, converted to text lines).
+- `external_id` is the 12-character code in the URL (`/jobs/p/<id>-slug`), so re-runs update instead of duplicating.
+- `description_raw` holds that JSON-LD block, not the whole ~600 KB page.
+- Polite: 2 s between requests, one at a time, descriptive User-Agent, retry with backoff. Fetched postings are cached in `cache/wuzzuf/<id>.json` (gitignored); delete a file to refetch it. A full crawl is ~4,900 requests, about 2.7 hours, so use `--limit` unless you mean it.
+- Known limits:
+  - Only postings in the sitemap (open ones). A posting that closes later stays in `raw_jobs` as it was; it is not marked closed.
+  - A closed posting's URL redirects to a different job. The collector detects that (the id in the final URL differs) and stores it as `partial`.
+  - Some postings are `Confidential` as the company; salary is in the JSON-LD but not stored (no column).
+  - No extraction prompt yet, so the extractor skips these rows until one is registered in `transformers/prompts.py`.
