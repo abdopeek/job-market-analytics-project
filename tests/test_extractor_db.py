@@ -447,3 +447,57 @@ def test_usage_is_saved_once_when_saving_the_posting_fails(committing_db, monkey
     assert usage_rows(committing_db) == [(rid, 1000)]
     assert status_of(committing_db, rid) == ("complete", None)
     assert call.usages == []
+
+
+# ── spend cap and retry limit ──
+def test_spend_stop_reason_checks_run_cap_and_account_budget():
+    assert ex.spend_stop_reason(0.10, 1.00, 0.50) is None
+    assert "run spend cap" in ex.spend_stop_reason(0.50, 1.00, 0.50)          # >= cap stops
+    assert "account budget" in ex.spend_stop_reason(0.0, ex.BUDGET_USD - ex.SAFETY_MARGIN, 0.50)
+
+
+def test_run_stops_before_the_next_claim_when_the_run_cap_is_reached(committing_db):
+    ids = [add_raw(committing_db, f"J{i}", text=POSTING.replace("branch cash", f"branch {i} cash")) for i in range(3)]
+    # each posting costs ~$0.0003 (see UsageLLM); a cap of $0.0001 is passed after the first one
+    counts = ex.run(conn=committing_db, call=UsageLLM(), max_spend=0.0001)
+    assert dict(counts) == {"extracted": 1}
+    assert [status_of(committing_db, i) for i in ids] == [("extracted", None), ("complete", None), ("complete", None)]
+
+
+def test_run_stops_when_cumulative_spend_is_near_the_account_budget(committing_db):
+    rid = add_raw(committing_db, "A")
+    cur = committing_db.cursor()
+    cur.execute("INSERT INTO llm_usage (cost_usd) VALUES (%s)", (ex.BUDGET_USD - ex.SAFETY_MARGIN,))
+    committing_db.commit()
+    llm = UsageLLM()
+    assert dict(ex.run(conn=committing_db, call=llm)) == {} and llm.calls == 0
+    assert status_of(committing_db, rid) == ("complete", None)
+
+
+def failures_of(conn, rid):
+    cur = conn.cursor()
+    cur.execute("SELECT failures FROM extraction_failures WHERE raw_job_id = %s", (rid,))
+    return cur.fetchone()[0]
+
+
+def test_failures_counter_increments_on_every_recorded_failure(committing_db):
+    rid = add_raw(committing_db, "A")
+    cur = committing_db.cursor()
+    for expected in (1, 2, 3):
+        ex.save_failure(cur, rid, ["bad"], "v1")
+        assert failures_of(committing_db, rid) == expected
+
+
+def test_requeue_review_skips_rows_with_three_failures_even_for_a_new_prompt(committing_db, monkeypatch):
+    twice, thrice, legacy = (add_raw(committing_db, k, status="needs_review", text=POSTING + k) for k in "ABC")
+    cur = committing_db.cursor()
+    for _ in range(2):
+        ex.save_failure(cur, twice, ["bad"], "old")
+    for _ in range(3):
+        ex.save_failure(cur, thrice, ["bad"], "old")
+    cur.execute("UPDATE extraction_failures SET failures = NULL WHERE raw_job_id = %s", (twice,))   # NULL counts as 1
+    ex.save_failure(cur, legacy, ["bad"], get_prompt("cib").version)     # failed on the current prompt: skipped too
+    assert ex.requeue_review(cur) == 1                                   # only the NULL-failures row on an old prompt
+    assert status_of(committing_db, twice)[0] == "complete"
+    assert status_of(committing_db, thrice)[0] == "needs_review"
+    assert status_of(committing_db, legacy)[0] == "needs_review"

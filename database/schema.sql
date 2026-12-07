@@ -70,6 +70,9 @@ CREATE TABLE IF NOT EXISTS extraction_failures (
 ALTER TABLE extraction_failures
   ADD COLUMN IF NOT EXISTS prompt_version TEXT;         -- lets --retry-review skip rows the current prompt already failed
 
+ALTER TABLE extraction_failures
+  ADD COLUMN IF NOT EXISTS failures INTEGER DEFAULT 1;  -- times this row failed; --retry-review stops at 3 (NULL = 1)
+
 -- one row per LLM API call (retries are separate calls), for the DeepSeek budget
 CREATE TABLE IF NOT EXISTS llm_usage (
   id                 SERIAL PRIMARY KEY,

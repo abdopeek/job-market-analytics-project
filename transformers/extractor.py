@@ -22,6 +22,9 @@ THINKING_OFF = {"thinking": {"type": "disabled"}}
 PRICE_CACHE_HIT, PRICE_CACHE_MISS, PRICE_OUTPUT = 0.006, 0.30, 1.20
 BUDGET_USD = 5.00
 
+RUN_SPEND_CAP = 0.50    # default max LLM cost of ONE run (owner-approved for M3; override with --max-spend)
+SAFETY_MARGIN = 0.25    # never let total spend get closer than this to BUDGET_USD (one posting costs far less)
+FAILURE_LIMIT = 3       # a posting is tried once + 2 retries; after 3 recorded failures it stays needs_review
 READY_STATUS = "complete"          # must equal the parse_status your transformer sets when it is done
 DONE_STATUS = "extracted"       # set on raw_jobs after a successful save
 REVIEW_STATUS = "needs_review"  # set on raw_jobs when the model's answer failed the checks
@@ -409,22 +412,27 @@ def clear_failure(cur, job_id):
 
 
 def save_failure(cur, job_id, problems, prompt_version):
+    # first failure inserts failures = 1; each later failure of the same row adds 1
     cur.execute(
         "INSERT INTO extraction_failures (raw_job_id, problems, prompt_version) VALUES (%s, %s::jsonb, %s) "
         "ON CONFLICT (raw_job_id) DO UPDATE SET problems = EXCLUDED.problems, "
-        "prompt_version = EXCLUDED.prompt_version, created_at = now()",
+        "prompt_version = EXCLUDED.prompt_version, created_at = now(), "
+        "failures = coalesce(extraction_failures.failures, 1) + 1",
         (job_id, json.dumps(problems, ensure_ascii=False), prompt_version))
 
 
 def requeue_review(cur):
-    """Put needs_review rows back in the queue, except those their source's current prompt already
-    failed on. Rows of a source with no prompt stay where they are."""
+    """Put needs_review rows back in the queue, except (a) those their source's current prompt already
+    failed on and (b) those that failed FAILURE_LIMIT times: they stay flagged whatever the prompt version,
+    so a hopeless posting cannot keep costing money. NULL failures (older rows) counts as 1.
+    Rows of a source with no prompt stay where they are."""
     total = 0
     for source, prompt in PROMPTS.items():
         cur.execute(
             f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s WHERE {RAW_STATUS} = %s AND source = %s AND {RAW_ID} NOT IN "
-            "(SELECT raw_job_id FROM extraction_failures WHERE prompt_version = %s)",
-            (READY_STATUS, REVIEW_STATUS, source, prompt.version))
+            "(SELECT raw_job_id FROM extraction_failures "
+            " WHERE prompt_version = %s OR coalesce(failures, 1) >= %s)",
+            (READY_STATUS, REVIEW_STATUS, source, prompt.version, FAILURE_LIMIT))
         total += cur.rowcount
     return total
 
@@ -460,10 +468,23 @@ def save_usage(cur, call, job_id, source):
     return totals
 
 
+def total_spent(cur):
+    cur.execute("SELECT coalesce(sum(cost_usd), 0) FROM llm_usage")
+    return float(cur.fetchone()[0])
+
+
+def spend_stop_reason(run_cost, total_cost, max_spend):
+    """The one spend check, run before every claim. Returns why to stop, or None to go on."""
+    if run_cost >= max_spend:
+        return f"run spend cap reached: ${run_cost:.4f} >= ${max_spend:.2f}"
+    if total_cost >= BUDGET_USD - SAFETY_MARGIN:
+        return f"account budget nearly used: ${total_cost:.4f} spent of ${BUDGET_USD:.2f} (margin ${SAFETY_MARGIN:.2f})"
+    return None
+
+
 def log_spend(cur, usage):
     """Log this run's LLM usage, the cumulative cost over every llm_usage row, and the budget left."""
-    cur.execute("SELECT coalesce(sum(cost_usd), 0) FROM llm_usage")
-    spent = float(cur.fetchone()[0])
+    spent = total_spent(cur)
     log.info("LLM usage this run: %d calls, %d prompt tokens (%d cache hit), %d completion tokens, $%.4f. "
              "Cumulative $%.4f, $%.4f of $%.2f budget left",
              usage["calls"], usage["prompt"], usage["hit"], usage["completion"], usage["cost"],
@@ -513,9 +534,10 @@ def extract_one(cur, job_id, desc, content_hash, copied, call):
     return REVIEW_STATUS, problems
 
 
-def run(limit=None, source=None, conn=None, call=None):
+def run(limit=None, source=None, conn=None, call=None, max_spend=RUN_SPEND_CAP):
     """The extraction stage. Idempotent: only rows still waiting in the queue are touched, each is claimed
-    before the model is called, and a posting whose text was already extracted costs no model call."""
+    before the model is called, and a posting whose text was already extracted costs no model call.
+    Stops cleanly (before claiming) once this run has spent max_spend dollars."""
     from database.connection import get_connection
 
     conn = conn or get_connection()
@@ -540,6 +562,10 @@ def run(limit=None, source=None, conn=None, call=None):
     usage = Counter()           # LLM usage of this run, counted only once it is committed
     try:
         while not limit or len(seen) < limit:
+            reason = spend_stop_reason(usage["cost"], total_spent(cur), max_spend)
+            if reason:                                   # checked before the claim, so nothing is left 'extracting'
+                log.warning("Stopping: %s", reason)
+                break
             row = claim_next(cur, source, seen)
             conn.commit()
             if row is None:
@@ -591,6 +617,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, help="only process this many postings")
     ap.add_argument("--source", help="only this source, e.g. cib")
+    ap.add_argument("--max-spend", type=float, default=RUN_SPEND_CAP, help="stop this run after this many USD")
     ap.add_argument("--print-migration", action="store_true", help="print database/schema.sql")
     ap.add_argument("--retry-review", action="store_true",
                     help="re-queue needs_review rows that their source's current prompt version has not failed on yet")
@@ -612,4 +639,4 @@ if __name__ == "__main__":
             cursor = connection.cursor()
             print(f"{requeue_review(cursor)} needs_review row(s) re-queued")
             connection.commit()
-        print(dict(run(limit=args.limit, source=args.source, conn=connection)))
+        print(dict(run(limit=args.limit, source=args.source, conn=connection, max_spend=args.max_spend)))

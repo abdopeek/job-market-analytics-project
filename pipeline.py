@@ -62,9 +62,10 @@ def collect_source(conn, collector, limit=None):
     return summary
 
 
-def extract_stage(conn, source=None, limit=None, call=None):
+def extract_stage(conn, source=None, limit=None, call=None, max_spend=None):
     from transformers import extractor
-    counts = extractor.run(limit=limit, source=source, conn=conn, call=call)
+    counts = extractor.run(limit=limit, source=source, conn=conn, call=call,
+                           max_spend=extractor.RUN_SPEND_CAP if max_spend is None else max_spend)
     log.info("extraction: %s", dict(counts))
     return counts
 
@@ -74,6 +75,7 @@ def main(argv=None):
     ap.add_argument("stage", choices=["collect", "extract", "all"])
     ap.add_argument("--source", choices=sorted(SOURCES), help="only this source (default: all)")
     ap.add_argument("--limit", type=int, help="collect: first N listings; extract: N postings")
+    ap.add_argument("--max-spend", type=float, help="extract: stop after this many USD (default: extractor.RUN_SPEND_CAP)")
     args = ap.parse_args(argv)
 
     setup_logging()
@@ -98,7 +100,8 @@ def main(argv=None):
             failed = True
 
     if args.stage in ("extract", "all"):
-        counts = extract_stage(conn, source=args.source, limit=args.limit if args.stage == "extract" else None)
+        counts = extract_stage(conn, source=args.source, limit=args.limit if args.stage == "extract" else None,
+                              max_spend=args.max_spend)
         failed = failed or counts.get("error", 0) > 0
 
     return 1 if failed else 0
