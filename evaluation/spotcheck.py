@@ -148,5 +148,4 @@ def format_score(result):
         lines = ["no rows with a filled `correct` value yet (use y/n)"]
     if unknown:
         lines.append(f"{unknown} row(s) had a mark I did not recognise (use y/n/yes/no/1/0) and were ignored")
-    return "
-".join(lines)
+    return "\n".join(lines)
