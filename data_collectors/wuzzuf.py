@@ -6,6 +6,12 @@ How it works (no search or filter URLs, which robots.txt disallows):
      posting date and the description as HTML. We read that block, not the visible page.
 
 A posting's stable id is the 12-character code in its URL: /jobs/p/<id>-<slug>.
+
+The posting's categories ("IT/Software Development", ...) are not in the JSON-LD; they come from the page's
+embedded store (window.Wuzzuf.initialStoreState) and are saved next to it under the key "wuzzufWorkRoles".
+
+Incremental runs: the sitemap's <lastmod> is the same for every URL (it is when the sitemap was built), so it
+cannot tell us which postings changed. Instead every fetched posting is cached on disk and never fetched again.
 """
 import json
 import logging
@@ -22,7 +28,10 @@ log = logging.getLogger(__name__)
 
 SITE = "https://wuzzuf.net"
 # Says who we are and why; the delay below keeps us to one slow request at a time.
-USER_AGENT = "job-market-student-project/0.1 (educational research; polite crawler, 2s delay)"
+USER_AGENT = "job-market-student-project/0.1 (educational research; polite crawler, 1s delay)"
+DELAY = 1.0          # seconds between requests (one at a time); the brief allows 1-3 s
+ROLES_KEY = "wuzzufWorkRoles"   # our own key, added to the stored JSON-LD
+STATE_RX = re.compile(r"Wuzzuf\.initialStoreState\s*=\s*")
 ID_RX = re.compile(r"/jobs/p/([a-z0-9]+)(?:-|$)")
 SITEMAP_RX = re.compile(r"<loc>\s*([^<\s]*/sitemap-job-\d+\.xml)\s*</loc>")
 URL_RX = re.compile(r"<loc>\s*([^<\s]*/jobs/p/[^<\s]+)\s*</loc>")
@@ -46,6 +55,27 @@ def find_job_posting(html):
         if isinstance(data, dict) and data.get("@type") == "JobPosting":
             return data
     return None
+
+
+def find_work_roles(html, job_id):
+    """The posting's Wuzzuf categories, e.g. ['IT/Software Development']; [] if the page has none.
+
+    The page's store also holds ~20 "similar jobs" with their own categories, so we pick the entry
+    whose uri carries this posting's id.
+    """
+    m = STATE_RX.search(html or "")
+    if not m:
+        return []
+    try:
+        state, _ = json.JSONDecoder().raw_decode(html, m.end())
+        jobs = state["entities"]["job"]["collection"].values()
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+    for job in jobs:
+        attributes = (job or {}).get("attributes") or {}
+        if posting_id("/" + (attributes.get("uri") or "")) == job_id:
+            return [r["name"] for r in attributes.get("workRoles") or [] if r.get("name")]
+    return []
 
 
 def html_to_text(html):
@@ -93,7 +123,7 @@ class WuzzufCollector:
     source = "wuzzuf"
 
     def __init__(self, http=None, cache_dir=None):
-        self.http = http or HttpClient(headers={"User-Agent": USER_AGENT}, delay=2.0)
+        self.http = http or HttpClient(headers={"User-Agent": USER_AGENT}, delay=DELAY)
         # One small file per posting id, so a posting is never fetched twice. Delete a file to refetch it.
         self.cache_dir = Path(cache_dir) if cache_dir else Path(__file__).resolve().parent.parent / "cache" / "wuzzuf"
 
@@ -130,7 +160,9 @@ class WuzzufCollector:
         """
         cached = self._cache_file(job_id)
         if cached.exists():
-            return cached.read_text(encoding="utf-8")
+            raw = cached.read_text(encoding="utf-8")
+            if ROLES_KEY in json.loads(raw):      # files saved before categories were collected are fetched once more
+                return raw
         resp = self.http.request("GET", url)
         # A closed posting redirects to some other job; never save that under this id.
         if posting_id(resp.url) != job_id:
@@ -139,6 +171,7 @@ class WuzzufCollector:
         posting = find_job_posting(resp.text)
         if posting is None:
             return None
+        posting[ROLES_KEY] = find_work_roles(resp.text, job_id)
         raw = json.dumps(posting, ensure_ascii=False)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         cached.write_text(raw, encoding="utf-8")
@@ -170,6 +203,7 @@ class WuzzufCollector:
             company=(org.get("name") or "").strip() or None, location=parse_location(posting), url=url,
             description_raw=raw, description=description, parse_status=status,
             date_posted=(posting.get("datePosted") or "")[:10] or None,    # 'YYYY-MM-DD'
+            category="; ".join(posting.get(ROLES_KEY) or []) or None,
         )
 
     def collect(self, limit: Optional[int] = None) -> Iterator[RawJob]:

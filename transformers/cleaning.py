@@ -41,6 +41,19 @@ def clean_cib_location(location):
     return "; ".join(cleaned) or None
 
 
+def clean_wuzzuf_location(location):
+    """'Mohandessin, Giza' -> 'Giza' (the governorate is the last part), same shape as CIB's.
+    Several locations ('A, Cairo; B, Giza') are cleaned one by one and de-duplicated."""
+    if not location:
+        return None
+    cleaned = []
+    for one in location.split(";"):
+        name = _squash(one.split(",")[-1])
+        if name and name not in cleaned:
+            cleaned.append(name)
+    return "; ".join(cleaned) or None
+
+
 def _plain(value):
     return _squash(value) or None if value else None
 
@@ -48,6 +61,7 @@ def _plain(value):
 # source -> (title cleaner, location cleaner). Sources without an entry only get whitespace tidied.
 CLEANERS = {
     "cib": (clean_title, clean_cib_location),
+    "wuzzuf": (clean_title, clean_wuzzuf_location),
 }
 
 

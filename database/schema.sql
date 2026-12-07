@@ -3,7 +3,7 @@
 
 -- ── raw layer ──────────────────────────────────────────────────────────────
 -- Collectors write here. After insert, only parse_status / last_seen_at /
--- content_hash change; the scraped text itself is never cleaned in place.
+-- content_hash / category / is_target change; the scraped text itself is never cleaned in place.
 CREATE TABLE IF NOT EXISTS raw_jobs (
   id              SERIAL PRIMARY KEY,
   source          TEXT NOT NULL,
@@ -25,6 +25,10 @@ ALTER TABLE raw_jobs
   ADD COLUMN IF NOT EXISTS content_hash TEXT,           -- sha256 of the normalized posting text
   ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ DEFAULT now(),
   ADD COLUMN IF NOT EXISTS claimed_at   TIMESTAMPTZ;     -- set while a run is extracting the row (parse_status = 'extracting')
+
+ALTER TABLE raw_jobs
+  ADD COLUMN IF NOT EXISTS category  TEXT,              -- the source's own category tag(s), '; '-separated (NULL if it has none)
+  ADD COLUMN IF NOT EXISTS is_target BOOLEAN;           -- data/tech role? (data_collectors/target.py); only TRUE rows are extracted
 
 CREATE INDEX IF NOT EXISTS raw_jobs_parse_status_idx ON raw_jobs (parse_status);
 CREATE INDEX IF NOT EXISTS raw_jobs_content_hash_idx ON raw_jobs (content_hash);
