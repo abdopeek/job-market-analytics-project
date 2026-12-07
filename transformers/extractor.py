@@ -13,11 +13,11 @@ from transformers.qualifications import parse_qualifications, DERIVED_VERSION
 log = logging.getLogger(__name__)
 
 PROVIDER = "deepseek"
-MODEL = "deepseek-v4-flash"
+MODEL = "deepseek-flash"
 MAX_TOKENS = 1500
 THINKING_OFF = {"thinking": {"type": "disabled"}}
 
-# DeepSeek prices, USD per 1M tokens, deepseek-v4-flash, PEAK rates (off-peak is half, so this is conservative).
+# DeepSeek prices, USD per 1M tokens, deepseek-flash, PEAK rates (off-peak is half, so this is conservative).
 # Source: https://api-docs.deepseek.com/quick_start/pricing  (checked Dec 2026)
 PRICE_CACHE_HIT, PRICE_CACHE_MISS, PRICE_OUTPUT = 0.006, 0.30, 1.20
 BUDGET_USD = 5.00

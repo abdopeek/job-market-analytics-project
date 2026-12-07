@@ -34,8 +34,8 @@ re-runs and a second spot-check round). Spent so far: $0.0067 of $5.00.
 - Prices: DeepSeek Flash PEAK rates from https://api-docs.deepseek.com/quick_start/pricing (Dec 2026), in USD per
   1M tokens: input cache hit $0.006, cache miss $0.30, output $1.20. Off-peak (all weekend, and weekdays outside
   01:00-04:00 and 06:00-10:00 UTC) is half. The code counts spend at peak prices, so the logged figure is an upper bound.
-- The model name `deepseek-v4-flash` is retired. DeepSeek still accepts it, serves the request with its current
-  Flash model and bills the Flash price.
+- The code now uses the model name `deepseek-flash`. The legacy name `deepseek-v4-flash` was already served by the
+  same Flash model at the Flash price, so the sample's numbers still hold.
 - Target share: 46 of the 710 Wuzzuf postings collected so far (6.5%) are target. That comes from the first
   700 URLs in the sitemap, which may not be a random sample.
 - Wuzzuf has ≈4,900 open postings (sitemap count on 2026-12-06). Postings that are already extracted are never
