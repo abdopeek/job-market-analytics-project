@@ -3,12 +3,14 @@
     python -m evaluation report [--source cib] [--json]      # health: success rates, coverage, failure reasons
     python -m evaluation sample --source cib [-n 20]         # add postings to the gold set for you to verify
     python -m evaluation score  --source cib [--rerun]       # accuracy against the verified gold postings
+    python -m evaluation spotcheck [-n 50] [--force]         # random postings to docs/spot_check.csv for hand checking
+    python -m evaluation spotcheck-score [--file F]          # accuracy from the filled `correct` column
 """
 import argparse
 import json
 import sys
 
-from evaluation import gold, metrics, scoring
+from evaluation import gold, metrics, scoring, spotcheck
 
 
 def main(argv=None):
@@ -30,7 +32,23 @@ def main(argv=None):
                    help="re-extract the gold postings with the CURRENT prompt (1 model call each, nothing is saved)")
     c.add_argument("--show-errors", type=int, default=5, metavar="N", help="show the N worst postings")
 
+    k = sub.add_parser("spotcheck", help="write a random sample of extracted postings to a CSV")
+    k.add_argument("-n", type=int, default=50)
+    k.add_argument("--seed", type=int, default=1)
+    k.add_argument("--out", default=str(spotcheck.DEFAULT_FILE))
+    k.add_argument("--force", action="store_true", help="overwrite a CSV that already has `correct` values")
+
+    ks = sub.add_parser("spotcheck-score", help="accuracy from the hand-filled spot-check CSV")
+    ks.add_argument("--file", default=str(spotcheck.DEFAULT_FILE))
+
     args = ap.parse_args(argv)
+    if args.command == "spotcheck-score":
+        try:
+            print(spotcheck.format_score(spotcheck.score_file(args.file)))
+        except (OSError, ValueError) as e:
+            print(e)
+            return 1
+        return 0
     from database.connection import get_connection
     conn = get_connection()
 
@@ -38,6 +56,16 @@ def main(argv=None):
         report = metrics.health(conn, args.source)
         print(json.dumps(report, indent=2, default=str, ensure_ascii=False) if args.json
               else metrics.format_health(report))
+        return 0
+
+    if args.command == "spotcheck":
+        rows = spotcheck.sample_rows(conn, args.n, args.seed)
+        try:
+            spotcheck.write_csv(rows, args.out, args.force)
+        except FileExistsError as e:
+            print(e)
+            return 1
+        print(f"wrote {len(rows)} posting(s) to {args.out}; fill the `correct` column (y/n)")
         return 0
 
     if args.command == "sample":
