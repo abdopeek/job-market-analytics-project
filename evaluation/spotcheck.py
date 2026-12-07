@@ -58,7 +58,14 @@ def population(conn):
 
 
 def _join(items, sep=" | "):
-    return sep.join(str(i) for i in (items or []))
+    return sep.join(_item_text(i) for i in (items or []))
+
+
+def _item_text(i):
+    # responsibilities are dicts like {"text": ..., "subsection": ...}; other lists hold plain strings
+    if isinstance(i, dict):
+        return f"{i['subsection']}: {i['text']}" if i.get("subsection") else i["text"]
+    return str(i)
 
 
 def make_row(rec):

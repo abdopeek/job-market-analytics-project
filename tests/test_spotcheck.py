@@ -23,6 +23,11 @@ def test_language_rule():
     assert spotcheck.detect_language("") == "en"
 
 
+def test_join_reads_dict_items_with_and_without_subsection():
+    items = [{"text": "Run reports", "subsection": None}, {"text": "Audit", "subsection": "Risk"}, "plain"]
+    assert spotcheck._join(items) == "Run reports | Risk: Audit | plain"
+
+
 def add_job(conn, i, source="cib", text="Data analyst role. Needs SQL.", cross=None, dup=None):
     # parse_status 'extracted' like a finished row
     cur = conn.cursor()
