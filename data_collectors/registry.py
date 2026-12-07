@@ -1,4 +1,5 @@
 """Every source the pipeline can collect from. Adding a Taleo employer is one entry here."""
+from data_collectors.forasna import ForasnaCollector
 from data_collectors.taleo import TaleoCollector
 from data_collectors.wuzzuf import WuzzufCollector
 
@@ -12,6 +13,7 @@ SOURCES = {
         portal="8105020225",
     ),
     "wuzzuf": lambda: WuzzufCollector(),
+    "forasna": lambda: ForasnaCollector(),
 }
 
 

@@ -30,6 +30,24 @@ are never target.
   - Only postings in the sitemap (open ones). A posting that closes later stays in `raw_jobs` as it was; it is not marked closed.
   - A closed posting's URL redirects to a different job. The collector detects that (the id in the final URL differs) and stores it as `partial`.
   - Some postings are `Confidential` as the company; salary is in the JSON-LD but not stored (no column).
-- Extraction: own prompt `wuzzuf` v1 in `transformers/prompts.py` (knows the site's "Job Description" / "Job Requirements" titles, "Label: sentence" duty lines and hiring-ad noise). In `jobs` the location is cut to the governorate ("Mohandessin, Giza" -> "Giza"), like CIB. First run: 39 of 40 extracted; the one failure had its duties only inside a paragraph.
+- Extraction: own prompt `wuzzuf` v2 in `transformers/prompts.py` (knows the site's "Job Description" / "Job Requirements" titles, "Label: sentence" duty lines and hiring-ad noise). In `jobs` the location is cut to the governorate ("Mohandessin, Giza" -> "Giza"), like CIB. First run: 39 of 40 extracted; the one failure had its duties only inside a paragraph. v2 (was v1) adds a rule: a line describing what the person will do is responsibilities even when it is a paragraph rather than a bullet. Not yet measured on real data. Note: raw_jobs id 522 has no duties text at all (only "What We Offer" and "Job Requirements"), so it should still fail.
 - A collect saves every 25 postings and logs progress, so it can be stopped and resumed (fetched postings come from the cache).
 - Postings edited after we cached them keep the cached version (no change signal from the site).
+
+## Forasna (`forasna`)
+- URL: https://forasna.com (Arabic job site, same company as Wuzzuf, so the pages look alike). Postings are mostly Arabic.
+- robots.txt: `User-agent: *` is `Allow: /`; it disallows search/filter URLs (`/*?query=`, `/*?filters`), tracking params, `/login?`, `/iframe/`, `/cgi-bin/`. `/job/p/` pages are allowed, so we only use sitemap and posting URLs. It also carries `Content-Signal: search=yes,ai-train=no,use=reference`: we do not train models on it; the data is used for our own analytics only. Named bots (Scrapy, Wget, GPTBot, ClaudeBot, ...) are disallowed, so we use our own descriptive User-Agent and never imitate a browser or another bot. No Crawl-delay. The privacy policy / usage agreement has no clause about automated access (checked 2026-12-07). No login, CAPTCHA or challenge on the homepage, sitemaps or posting pages.
+- Collected by: `data_collectors/forasna.py`.
+  1. `sitemap.xml` -> `sitemapN.xml`, keeping only `/job/p/` URLs (~2,750 open postings on 2026-12-07, all in one sitemap today). The other sitemaps are company/category pages (two are ~10 MB each); they are downloaded on every run just to find the job one (about 25 MB, ~1 minute).
+  2. One GET per posting (`/job/p/<slug>-<id>`, ~150 KB). The schema.org `JobPosting` JSON-LD block gives title, company, location (area + governorate, Arabic), posting date and the description (plain text).
+- `external_id` is the number at the end of the URL.
+- `description_raw` holds that JSON-LD block plus our key `forasnaCategory`.
+- Category: the page's breadcrumb (Home > category > title), e.g. `تكنولوجيا معلومات واتصالات` (IT and telecom). It is stored in `raw_jobs.category`; that name is in `TECH_CATEGORIES` in `target.py`, so the target filter treats it like Wuzzuf's "IT/Software Development".
+- Polite: 1.5 s between requests, one at a time, descriptive User-Agent, retry with backoff.
+- Incremental: sitemap `<lastmod>` is not a change signal, so every fetched posting is cached in `cache/forasna/<id>.json` (gitignored) and never fetched again; delete a file to refetch. A run only fetches postings new to the sitemap. About 4 s per new posting, so a first full backfill is ~3 hours: `python -m pipeline collect --source forasna`.
+- Known limits:
+  - Only open postings (those in the sitemap). A posting that closes later stays in `raw_jobs` as it was.
+  - An expired posting's URL still returns a page (after a 301 to its canonical slug, same id) but without a `JobPosting` block; it is stored as `partial`.
+  - Some live postings have no description in the JSON-LD (about 1 in 5 in the first sample): `partial`, they keep title/company/location/date. The description is not in the visible page's structured data, so we do not recover it.
+  - Salary and experience are in the JSON-LD / page but have no column; not stored.
+  - No extraction prompt or cleaners yet (planned for M3); the extractor skips this source until then.

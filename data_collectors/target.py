@@ -14,7 +14,10 @@ Edit the lists below to change what counts; the extractor re-applies them to eve
 import re
 
 # Source category tags that mean a tech role (compared case-insensitively, one category is enough).
-TECH_CATEGORIES = {"it/software development"}
+TECH_CATEGORIES = {
+    "it/software development",              # Wuzzuf
+    "تكنولوجيا معلومات واتصالات",            # Forasna: "IT and telecom"
+}
 
 # Titles with these are never target, even with a tech word in them ("Data Entry Clerk", "Software Sales").
 NOT_TARGET_RX = re.compile(
