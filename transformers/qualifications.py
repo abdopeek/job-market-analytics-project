@@ -1,7 +1,8 @@
 
 import re
 
-DERIVED_VERSION = "q2"   # q2: ranges without a unit, seniority parentheses, soft phrases judged per clause
+DERIVED_VERSION = "q3"   # q3: Arabic spelling normalised, Arabic number words, more Arabic education phrases
+# (q2: ranges without a unit, seniority parentheses, soft phrases judged per clause)
 
 
 # Arabic-Indic and Persian digits -> ASCII digits
@@ -17,17 +18,47 @@ _WORD_RX = re.compile(
 )
 
 
+# Arabic spelling variants -> one form, so the patterns below only need the normalised spelling:
+# alef forms -> ا, ى -> ي, ة -> ه, ؤ -> و; diacritics (tashkeel) and tatweel are dropped.
+# Only Arabic letters are touched, so English text is unaffected.
+_AR_SPELLING = str.maketrans({**dict.fromkeys("أإآٱ", "ا"), "ى": "ي", "ة": "ه", "ؤ": "و",
+                              **dict.fromkeys("ًٌٍَُِّْـ")})
+
+# Arabic number words (normalised spelling) for small counts; only converted right before a unit
+_AR_NUMBERS = {
+    "واحده": 1, "ثلاث": 3, "ثلاثه": 3, "اربع": 4, "اربعه": 4, "خمس": 5, "خمسه": 5,
+    "ست": 6, "سته": 6, "سبع": 7, "سبعه": 7, "ثمان": 8, "ثمانيه": 8, "تسع": 9, "تسعه": 9,
+    "عشر": 10, "عشره": 10,
+}
+_L = "ء-ي"                      # the Arabic letter range
+_AR_START, _AR_END = rf"(?<![{_L}])", rf"(?![{_L}])"   # whole-word guards (\b is unreliable here)
+_AR_WORD_RX = re.compile(
+    _AR_START + "(" + "|".join(_AR_NUMBERS) + r")\s+(?=(?:سنوات|سنين|سنه|اعوام|عام)" + _AR_END + ")")
+_AR_ONE_YEAR = re.compile(_AR_START + r"سنه\s+واحده" + _AR_END)
+_AR_TWO_YEARS = re.compile(_AR_START + r"(?:سنتين|سنتان)" + _AR_END)
+_AR_TWO_YEARS_ALT = re.compile(_AR_START + "عامين" + _AR_END)
+_AR_AT_LEAST_ONE = re.compile(_AR_START + r"تقل\s+عن\s+سنه" + _AR_END)    # "لا تقل عن سنة" (not "بغض النظر عن سنة التخرج")
+_AR_FROM_ONE_YEAR = re.compile(_AR_START + r"من\s+سنه\s+(?=(?:الي|ل|-))")   # "من سنة إلى 3 سنوات"
+
+
 def normalise(text):
-    t = text.translate(_DIGITS).lower().replace("’", "'")
+    t = text.translate(_DIGITS).translate(_AR_SPELLING).lower().replace("’", "'")
+    t = _AR_ONE_YEAR.sub("1 سنه", t)
+    t = _AR_TWO_YEARS.sub("2 سنه", t)
+    t = _AR_TWO_YEARS_ALT.sub("2 عام", t)
+    t = _AR_AT_LEAST_ONE.sub("تقل عن 1 سنه", t)
+    t = _AR_FROM_ONE_YEAR.sub("من 1 ", t)
+    t = _AR_WORD_RX.sub(lambda m: f"{_AR_NUMBERS[m.group(1)]} ", t)
     t = _WORD_RX.sub(lambda m: str(_NUMBER_WORDS[m.group(1)]), t)
     return re.sub(r"\s+", " ", t).strip()
 
 
 # ───────────────────────── years of experience ─────────────────────────
 
-_UNIT = r"(?:(?:years?|yrs?)(?![a-z])|سنوات|سنة|سنه|سنين|أعوام|اعوام|عام)"
+# Arabic units must not start a longer word ("3 عامل" is not 3 years); spelling is already normalised
+_UNIT = r"(?:(?:years?|yrs?)(?![a-z])|(?:سنوات|سنه|سنين|اعوام|عام)" + _AR_END + ")"
 _NUM = r"(\d{1,2})(?:\.\d+)?"
-_SEP = r"(?:-|–|—|to|or|and|إلى|الى|أو|او|و)"
+_SEP = r"(?:-|–|—|to|or|and|الي|او|و|ل)"   # "ل" = "5 ل 10 سنين"
 
 _RANGE = re.compile(rf"(?<![\d.]){_NUM}(?!\d)\s*{_SEP}\s*{_NUM}(?!\d)\s*\)?\s*\+?\s*{_UNIT}")
 # a range with no unit, followed within a few words by "experience":
@@ -41,10 +72,11 @@ _SINGLE = re.compile(rf"(?<![\d.]){_NUM}(?!\d)\s*\)?\s*{_UNIT}")
 
 _UPPER_BOUND = re.compile(r"(?:up\s+to|less\s+than|under|maximum(?:\s+of)?|max\.?|(?:not|no)\s+more\s+than)\s*$")
 
-_AGE = re.compile(r"\byears?\s+old\b|\bages?\b|\baged\b")
+_AGE = re.compile(r"\byears?\s+old\b|\bages?\b|\baged\b"
+                  r"|(?<![ء-ي])(?:ال)?(?:سن|عمر)(?![ء-ي])")   # Arabic: السن / سن / عمر = age
 _FRESH = re.compile(
     r"fresh(?:ly)?\s+grad|recent\s+grad|no\s+(?:previous\s+|prior\s+)?experience"
-    r"|entry[\s-]*level|حديث\w*\s+التخرج|بدون\s+خبرة"
+    r"|entry[\s-]*level|حديث\w*\s+(?:ال)?تخرج|بدون\s+خبره|لا\s+يشترط\s+خبره"
 )
 MAX_SANE_YEARS = 40
 
@@ -74,16 +106,20 @@ _EDU = {
     "phd": r"\bph\.?\s?d\b|\bdoctorate\b|\bdoctoral\b|دكتوراه",
     "master": r"\bmaster'?s?\b(?!\s+(?:data|plan|schedule))|\bm\.?sc\b|\bmba\b|\bm\.?eng\b|ماجستير",
     "bachelor": (r"\bbachelor'?s?\b|\bb\.?sc\b|\bb\.a\b|\bb\.?eng\b|\bundergraduate\b"
-                 r"|university\s+degree|college\s+degree|بكالوريوس|بكالوريس|ليسانس"),
-    "diploma": r"\bdiploma\b|technical\s+institute|vocational|دبلوم",
-    "high_school": r"high\s+school|secondary\s+school|\bthanaweya\b|الثانوية",
+                 r"|university\s+degree|college\s+degree|بكالوريوس|بكالوريس|ليسانس"
+                 # "مؤهل عالٍ" (tanween is stripped) / "شهادة جامعية" = university-level degree
+                 r"|موهل\s+عال|موهل\s+جامعي|شهاده\s+جامعيه"),
+    # "مؤهل متوسط" / "فوق المتوسط" are Egypt's intermediate (technical) qualifications = diploma level
+    "diploma": r"\bdiploma\b|technical\s+institute|vocational|دبلوم|موهل\s+(?:فوق\s+)?(?:ال)?متوسط"
+               r"|(?:او|فوق)\s+(?:ال)?متوسط"   ,  # "مؤهل عالٍ أو متوسط"
+    "high_school": r"high\s+school|secondary\s+school|\bthanaweya\b|الثانويه|ثانويه\s+عامه",
 }
 _EDU_RX = {level: re.compile(rx) for level, rx in _EDU.items()}
 _BARE_DEGREE = re.compile(r"\bdegree\b")
-_SOFT = re.compile(r"\b(?:plus|advantage|asset)\b|ميزة")      # "is a plus" does not set the minimum
+_SOFT = re.compile(r"\b(?:plus|advantage|asset)\b|ميزه")      # "is a plus" does not set the minimum
 # a line can mix a requirement with a soft extra ("Bachelor's degree, MBA and CFA is a plus"),
 # so softness is judged per clause, not per line
-_CLAUSE_SPLIT = re.compile(r"[,;()]|\.\s")
+_CLAUSE_SPLIT = re.compile(r"[,;()،؛]|\.\s")
 
 
 

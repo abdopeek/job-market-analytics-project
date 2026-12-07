@@ -112,3 +112,100 @@ def test_accepts_a_single_string_and_empty_input():
     assert parse_qualifications("3 years experience")["min_yoe"] == 3
     empty = parse_qualifications([])
     assert empty["min_yoe"] is None and empty["education_level"] is None
+
+
+# ───────── Arabic gaps (real Forasna lines) ─────────
+
+@pytest.mark.parametrize("line, expected", [
+    ("خبره من 0 - 1 سنه", (0, 1)),                       # ha instead of taa marbuta
+    ("خبره بإستخدام اكسل 3 سنه", (3, None)),
+    ("خبرة سنتين في المبيعات", (2, None)),
+    ("يشترط خبرة سنتين علي الأقل", (2, None)),
+    ("خبرة سنتان", (2, None)),
+    ("خبرة سنة واحدة", (1, None)),
+    ("خبرة سنه واحده", (1, None)),
+    ("خبرة ثلاث سنوات", (3, None)),
+    ("خبرة أربع سنوات", (4, None)),
+    ("خبرة خمس سنوات", (5, None)),
+    ("خبرة عشر سنوات", (10, None)),
+    ("خبرة لا تقل عن 4 سنين في مجال الكافيهات", (4, None)),
+    ("خبرة لا تقل عن سنة أو أكثر", (1, None)),
+    ("خبرة لا تقل عن ثلاث سنوات", (3, None)),
+    ("خبرة من 0 إلى سنتين في المحاسبة", (0, 2)),
+    ("من 5 ل 10 سنين خبرة", (5, 10)),
+    ("خبرة عملية من ٣ إلى ٥ سنوات", (3, 5)),
+    ("بدون خبرة", (0, None)),
+    ("لا يشترط خبرة", (0, None)),
+])
+def test_arabic_experience(line, expected):
+    assert yoe(line) == expected
+
+
+@pytest.mark.parametrize("line", [
+    "خبرة في المبيعات لعدة سنوات",       # "سنوات" with no number
+    "ثلاث مهارات أساسية",                # number word but no unit
+    "لدينا 3 عاملين في الفريق",          # "3 عامل..." is not 3 years
+    "زيادة سنوية",
+])
+def test_arabic_text_without_a_years_requirement(line):
+    assert yoe(line) == (None, None)
+
+
+@pytest.mark.parametrize("line, level", [
+    ("مؤهل عالي", "bachelor"),
+    ("مؤهل عالى", "bachelor"),
+    ("موهل عالى", "bachelor"),
+    ("مؤهل عالٍ مناسب", "bachelor"),            # tanween
+    ("شهادة جامعية في إدارة الفنادق", "bachelor"),
+    ("حد أدني مؤهل متوسط", "diploma"),
+    ("مؤهل فوق المتوسط", "diploma"),
+    ("دبلوم تجارة", "diploma"),
+    ("الثانوية العامة", "high_school"),
+    ("دبلوم السياحة والفنادق أو ما يعادله ميزة إضافية", None),   # soft ("ميزة") still skipped
+])
+def test_arabic_education(line, level):
+    assert parse_qualifications([line])["education_level"] == level
+
+
+def test_arabic_spelling_variants_are_normalised():
+    from transformers.qualifications import normalise
+    assert normalise("أإآ ى ة ُ") == "ااا ي ه"
+    assert normalise("Bachelor's degree, 3 Years") == "bachelor's degree, 3 years"   # English unchanged
+
+
+def test_english_still_works_with_arabic_patterns():
+    assert yoe("Minimum three years of experience") == (3, None)
+    assert yoe("5 to 10 years") == (5, 10)
+
+
+# ───────── review fixes ─────────
+
+@pytest.mark.parametrize("line", [
+    "السن لا يتعدى 32 سنه",
+    "السن من 24 حتى 40 سنة",
+    "السن لا يزيد عن 30 سنة",
+    "عمر من 25 الي 35 سنة",
+    "سن من 22 ل 30 سنة",
+])
+def test_arabic_age_lines_are_not_experience(line):
+    assert yoe(line) == (None, None)
+
+
+def test_a_at_least_one_year_needs_the_phrase_la_taqill():
+    assert yoe("بغض النظر عن سنة التخرج") == (None, None)
+
+
+@pytest.mark.parametrize("line, expected", [
+    ("من سنة إلى أربع سنوات", (1, 4)),
+    ("من سنة إلى 3 سنوات", (1, 3)),
+])
+def test_from_one_year_ranges(line, expected):
+    assert yoe(line) == expected
+
+
+@pytest.mark.parametrize("line", [
+    "مؤهل عالٍ أو متوسط",
+    "مؤهل جامعي أو فوق متوسط أو متوسط مناسب",
+])
+def test_lowest_arabic_alternative_is_the_minimum(line):
+    assert parse_qualifications([line])["education_level"] == "diploma"
