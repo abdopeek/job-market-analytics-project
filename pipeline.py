@@ -30,14 +30,34 @@ def setup_logging():
     logging.getLogger("httpx").setLevel(logging.WARNING)       # one "HTTP Request" line per LLM call is noise
 
 
+SAVE_EVERY = 25   # postings per upsert + commit, so a long crawl shows progress and an interruption keeps its work
+
+
 def collect_source(conn, collector, limit=None):
-    """Scrape one source into raw_jobs. Returns {'inserted', 'unchanged', 'changed', 'complete', ...}."""
-    jobs = list(collector.collect(limit=limit))
-    counts = upsert_raw_jobs(conn, jobs)
-    conn.commit()
-    statuses = Counter(j.parse_status for j in jobs)
-    summary = {**counts, **{f"fetched_{k}": v for k, v in statuses.items()}}
-    log.info("%s: %d postings collected, %s", collector.source, len(jobs), summary)
+    """Scrape one source into raw_jobs. Returns {'inserted', 'unchanged', 'changed', 'fetched_complete', ...}.
+
+    Saves and commits every SAVE_EVERY postings instead of once at the end: a full Wuzzuf crawl takes
+    hours, and stopping it halfway should not throw away what was already fetched.
+    """
+    counts, statuses, batch, done = Counter(), Counter(), [], 0
+
+    def save():
+        counts.update(upsert_raw_jobs(conn, batch))
+        conn.commit()
+        batch.clear()
+        log.info("%s: %d postings saved so far", collector.source, done)
+
+    for job in collector.collect(limit=limit):
+        batch.append(job)
+        statuses[job.parse_status] += 1
+        done += 1
+        if len(batch) >= SAVE_EVERY:
+            save()
+    if batch:
+        save()
+    summary = {**{k: counts[k] for k in ("inserted", "unchanged", "changed")},
+               **{f"fetched_{k}": v for k, v in statuses.items()}}
+    log.info("%s: %d postings collected, %s", collector.source, done, summary)
     return summary
 
 

@@ -7,6 +7,7 @@ from test_extractor import GOOD, POSTING
 
 from dataclasses import replace
 
+from data_collectors.target import is_target
 from database.hashing import content_hash
 from transformers import extractor as ex
 from transformers import prompts
@@ -38,13 +39,13 @@ def add_prompt(monkeypatch, source, marker="", version="v1"):
     monkeypatch.setitem(prompts.PROMPTS, source, SourcePrompt(source, version, template))
 
 
-def add_raw(conn, external_id, text=POSTING, status="complete", title="TELLER - Tanta Branch",
+def add_raw(conn, external_id, text=POSTING, status="complete", title="DATA ANALYST - Tanta Branch",
             location="Egypt-Gharbia-TANTA", source="cib", claimed="NULL"):
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO raw_jobs (source, external_id, title, company, location, description, content_hash, "
-        f"parse_status, claimed_at) VALUES (%s, %s, %s, 'Bank', %s, %s, %s, %s, {claimed}) RETURNING id",
-        (source, external_id, title, location, text, content_hash(text), status))
+        f"parse_status, is_target, claimed_at) VALUES (%s, %s, %s, 'Bank', %s, %s, %s, %s, %s, {claimed}) RETURNING id",
+        (source, external_id, title, location, text, content_hash(text), status, is_target(title)))
     conn.commit()
     return cur.fetchone()[0]
 
@@ -69,13 +70,13 @@ def test_run_extracts_a_ready_row_with_cleaned_title_and_location(committing_db)
     counts = ex.run(conn=committing_db, call=llm)
     assert dict(counts) == {"extracted": 1} and llm.calls == 1
     title, location, purpose, _, edu, dup, h, prompt, resp = job_row(committing_db, rid)
-    assert (title, location) == ("TELLER", "Gharbia")            # cleaned in jobs ...
+    assert (title, location) == ("DATA ANALYST", "Gharbia")            # cleaned in jobs ...
     assert purpose.startswith("To manage") and edu == "bachelor" and dup is None
     assert h == content_hash(POSTING) and prompt == get_prompt("cib").version
     assert status_of(committing_db, rid) == ("extracted", None)
     cur = committing_db.cursor()
     cur.execute("SELECT title, location FROM raw_jobs WHERE id = %s", (rid,))
-    assert cur.fetchone() == ("TELLER - Tanta Branch", "Egypt-Gharbia-TANTA")   # ... raw stays as scraped
+    assert cur.fetchone() == ("DATA ANALYST - Tanta Branch", "Egypt-Gharbia-TANTA")   # ... raw stays as scraped
 
 
 def test_running_twice_never_calls_the_model_again(committing_db):
@@ -113,8 +114,8 @@ def test_a_posting_without_a_purpose_stores_null_not_an_empty_string(committing_
 
 # ── dedup ──
 def test_identical_text_is_extracted_once_and_reused(committing_db):
-    first = add_raw(committing_db, "A", title="TELLER - Tanta Branch")
-    second = add_raw(committing_db, "B", title="TELLER - Banha Branch", location="Egypt-Qalyubia-BANHA")
+    first = add_raw(committing_db, "A", title="DATA ANALYST - Tanta Branch")
+    second = add_raw(committing_db, "B", title="DATA ANALYST - Banha Branch", location="Egypt-Qalyubia-BANHA")
     llm = FakeLLM()
     counts = ex.run(conn=committing_db, call=llm)
     assert dict(counts) == {"extracted": 1, "reused": 1} and llm.calls == 1
@@ -301,3 +302,34 @@ def test_requeue_review_uses_each_sources_own_prompt_version(committing_db, monk
     assert ex.requeue_review(cur) == 1
     committing_db.commit()
     assert status_of(committing_db, a)[0] == "needs_review" and status_of(committing_db, b)[0] == "complete"
+
+
+# ── target filter: only data/tech postings reach the LLM ──
+def test_non_target_postings_stay_queued_and_cost_no_model_call(committing_db):
+    target = add_raw(committing_db, "A", title="Data Analyst")
+    other = add_raw(committing_db, "B", title="Teller", text=OTHER_POSTING)
+    entry = add_raw(committing_db, "C", title="Data Entry Clerk", text=OTHER_POSTING + " x")
+    llm = FakeLLM()
+    counts = ex.run(conn=committing_db, call=llm)
+    assert dict(counts) == {"extracted": 1} and llm.calls == 1
+    assert status_of(committing_db, target)[0] == "extracted"
+    assert status_of(committing_db, other)[0] == status_of(committing_db, entry)[0] == "complete"   # kept, not dropped
+
+
+def test_run_classifies_rows_that_were_never_classified(committing_db):
+    cur = committing_db.cursor()
+    cur.execute("INSERT INTO raw_jobs (source, external_id, title, description, content_hash, parse_status) "
+                "VALUES ('cib', 'N', 'SQL Developer', %s, %s, 'complete')", (POSTING, content_hash(POSTING)))
+    committing_db.commit()                            # is_target is NULL, as for rows collected before the filter
+    assert dict(ex.run(conn=committing_db, call=FakeLLM())) == {"extracted": 1}
+
+
+def test_a_category_or_rule_change_reclassifies_existing_rows(committing_db, monkeypatch):
+    rid = add_raw(committing_db, "A", title="Odoo Implementer")
+    cur = committing_db.cursor()
+    assert ex.classify_targets(cur) == 0              # add_raw already stored False
+    cur.execute("UPDATE raw_jobs SET category = 'IT/Software Development' WHERE id = %s", (rid,))
+    assert ex.classify_targets(cur) == 1              # the source's category now says tech
+    cur.execute("SELECT is_target FROM raw_jobs WHERE id = %s", (rid,))
+    assert cur.fetchone()[0] is True
+    assert ex.classify_targets(cur) == 0              # nothing changed: nothing written

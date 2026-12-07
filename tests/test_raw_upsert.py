@@ -97,3 +97,17 @@ def test_duplicate_ids_inside_one_batch_are_stored_once(db):
 def test_accepts_plain_dicts(db):
     upsert_raw_jobs(db, [job("A").to_dict()])
     assert row(db, "A")[0] == COMPLETE
+
+
+def test_category_is_stored_and_learned_by_rows_collected_before_categories(db):
+    from data_collectors.base import RawJob
+    old = RawJob("wuzzuf", "x1", "T", "C", "L", "u", "<raw>", "same text", "complete")
+    upsert_raw_jobs(db, [old])                                       # collected before categories existed
+    again = RawJob("wuzzuf", "x1", "T", "C", "L", "u", "<raw>", "same text", "complete",
+                   category="IT/Software Development")
+    assert upsert_raw_jobs(db, [again])["unchanged"] == 1          # same text: not re-queued ...
+    failed = RawJob("wuzzuf", "x1", None, None, None, "u", None, None, "failed")
+    upsert_raw_jobs(db, [failed])                                    # ... and a failed fetch never erases it
+    cur = db.cursor()
+    cur.execute("SELECT category FROM raw_jobs WHERE source = 'wuzzuf' AND external_id = 'x1'")
+    assert cur.fetchone()[0] == "IT/Software Development"
