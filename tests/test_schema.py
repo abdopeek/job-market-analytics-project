@@ -6,7 +6,7 @@ def test_schema_has_new_columns(db):
     cur = db.cursor()
     cur.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'raw_jobs'")
     cols = {r[0] for r in cur.fetchall()}
-    assert {"content_hash", "last_seen_at", "collected_at", "parse_status"} <= cols
+    assert {"content_hash", "last_seen_at", "collected_at", "parse_status", "category", "is_target"} <= cols
 
 
 def test_raw_jobs_unique_on_source_and_external_id(db):
