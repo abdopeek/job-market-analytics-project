@@ -1,6 +1,6 @@
 import pytest
 
-from transformers.cleaning import clean_cib_location, clean_fields, clean_title
+from transformers.cleaning import clean_cib_location, clean_fields, clean_title, clean_wuzzuf_location
 
 
 @pytest.mark.parametrize("raw, expected", [
@@ -50,3 +50,17 @@ def test_clean_fields_per_source():
     assert clean_fields("cib", "TELLER - Tanta Branch", "Egypt-Gharbia-TANTA") == ("TELLER", "Gharbia")
     assert clean_fields("other", " A  - B ", " Cairo  ") == ("A - B", "Cairo")   # unknown source: tidy only
     assert clean_fields("other", None, None) == (None, None)
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("Mohandessin, Giza", "Giza"),
+    ("Cairo", "Cairo"),
+    ("Maadi, Cairo; Nasr City, Cairo; Smouha, Alexandria", "Cairo; Alexandria"),
+    (None, None), ("", None),
+])
+def test_clean_wuzzuf_location(raw, expected):
+    assert clean_wuzzuf_location(raw) == expected
+
+
+def test_clean_fields_wuzzuf():
+    assert clean_fields("wuzzuf", "Accountant - Nasr City", "Nasr City, Cairo") == ("Accountant", "Cairo")
