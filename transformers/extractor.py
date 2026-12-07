@@ -17,6 +17,11 @@ MODEL = "deepseek-v4-flash"
 MAX_TOKENS = 1500
 THINKING_OFF = {"thinking": {"type": "disabled"}}
 
+# DeepSeek prices, USD per 1M tokens, deepseek-v4-flash, PEAK rates (off-peak is half, so this is conservative).
+# Source: https://api-docs.deepseek.com/quick_start/pricing  (checked Dec 2026)
+PRICE_CACHE_HIT, PRICE_CACHE_MISS, PRICE_OUTPUT = 0.006, 0.30, 1.20
+BUDGET_USD = 5.00
+
 READY_STATUS = "complete"          # must equal the parse_status your transformer sets when it is done
 DONE_STATUS = "extracted"       # set on raw_jobs after a successful save
 REVIEW_STATUS = "needs_review"  # set on raw_jobs when the model's answer failed the checks
@@ -42,6 +47,11 @@ def build_system(source):
     return get_prompt(source).system()
 
 
+def cost_usd(cache_hit, cache_miss, completion):
+    """Dollar cost of one API call from its token counts."""
+    return (cache_hit * PRICE_CACHE_HIT + cache_miss * PRICE_CACHE_MISS + completion * PRICE_OUTPUT) / 1_000_000
+
+
 def make_llm():
     client = OpenAI(api_key="REMOVED_API_KEY",
                     base_url="https://api.deepseek.com/", timeout=60, max_retries=3)
@@ -52,10 +62,19 @@ def make_llm():
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             extra_body=THINKING_OFF,
         )
+        u = r.usage
+        if u:       # remember it before any raise below: a cut-off reply was still paid for
+            prompt = u.prompt_tokens
+            hit = getattr(u, "prompt_cache_hit_tokens", None)       # DeepSeek-specific, may be missing
+            miss = getattr(u, "prompt_cache_miss_tokens", None)
+            if hit is None or miss is None:
+                hit, miss = 0, prompt                               # assume no cache hits
+            call.usages.append({"prompt": prompt, "hit": hit, "miss": miss, "completion": u.completion_tokens})
         if r.choices[0].finish_reason == "length":
             raise ValueError("LLM response was too long")
         return r.choices[0].message.content
 
+    call.usages = []    # run() empties this after each posting and saves it to llm_usage
     return call
 
 
@@ -426,6 +445,48 @@ def reextract_derived(cur):
     return len(rows)
 
 
+def save_usage(cur, call, job_id, source):
+    """Insert one llm_usage row per API call made since call.usages was last cleared. Insert only: the
+    caller clears call.usages AFTER its commit succeeds, so a failed commit can be retried without losing
+    anything. Fakes in tests have no .usages, so nothing is recorded for them. Returns the rows' totals."""
+    totals = Counter()
+    for u in getattr(call, "usages", []):
+        cost = cost_usd(u["hit"], u["miss"], u["completion"])
+        cur.execute(
+            "INSERT INTO llm_usage (source, raw_job_id, model, prompt_tokens, cache_hit_tokens, "
+            "cache_miss_tokens, completion_tokens, cost_usd) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (source, job_id, MODEL, u["prompt"], u["hit"], u["miss"], u["completion"], cost))
+        totals.update(calls=1, prompt=u["prompt"], hit=u["hit"], completion=u["completion"], cost=cost)
+    return totals
+
+
+def log_spend(cur, usage):
+    """Log this run's LLM usage, the cumulative cost over every llm_usage row, and the budget left."""
+    cur.execute("SELECT coalesce(sum(cost_usd), 0) FROM llm_usage")
+    spent = float(cur.fetchone()[0])
+    log.info("LLM usage this run: %d calls, %d prompt tokens (%d cache hit), %d completion tokens, $%.4f. "
+             "Cumulative $%.4f, $%.4f of $%.2f budget left",
+             usage["calls"], usage["prompt"], usage["hit"], usage["completion"], usage["cost"],
+             spent, BUDGET_USD - spent, BUDGET_USD)
+
+
+def save_unsaved_usage(conn, cur, call, job_id, source):
+    """After a rollback: commit the claim release together with the usage. If even that fails, the money
+    is spent but not in the table, so log the numbers at ERROR level. Returns the totals counted."""
+    try:
+        totals = save_usage(cur, call, job_id, source)
+        conn.commit()
+        return totals
+    except Exception:
+        conn.rollback()
+        release_claim(cur, job_id)
+        conn.commit()
+        for u in getattr(call, "usages", []):
+            log.error("UNSAVED LLM usage for job %s: %d prompt, %d completion tokens, $%.6f",
+                      job_id, u["prompt"], u["completion"], cost_usd(u["hit"], u["miss"], u["completion"]))
+        return Counter()
+
+
 def extract_one(cur, job_id, desc, content_hash, copied, call):
     """Label one claimed posting and write the outcome. Returns (status, detail); the caller commits.
     status: reused | extracted | needs_review | error (an error releases the claim so a later run retries)."""
@@ -476,42 +537,46 @@ def run(limit=None, source=None, conn=None, call=None):
                         n, src, src)
 
     counts, errors_in_a_row, seen = Counter(), 0, set()
-    while not limit or len(seen) < limit:
-        row = claim_next(cur, source, seen)
-        conn.commit()
-        if row is None:
-            break
-        job_id, desc, content_hash, *copied_values = row
-        seen.add(job_id)
-        copied = dict(zip(RAW_COPY.values(), copied_values))
-        copied["title"], copied["location"] = clean_fields(copied["source"], copied["title"], copied["location"])
-
-        try:
-            status, detail = extract_one(cur, job_id, desc, content_hash, copied, call)
-            conn.commit()                            # one posting at a time, so a crash loses nothing
-        except KeyboardInterrupt:
-            conn.rollback()
-            release_claim(cur, job_id)
+    usage = Counter()           # LLM usage of this run, counted only once it is committed
+    try:
+        while not limit or len(seen) < limit:
+            row = claim_next(cur, source, seen)
             conn.commit()
-            raise
-        except Exception as e:                       # e.g. the database hiccuped: put the row back, keep going
-            conn.rollback()
-            release_claim(cur, job_id)
-            conn.commit()
-            status, detail = "error", f"{type(e).__name__}: {e}"
-
-        if status == "error":
-            counts["error"] += 1
-            errors_in_a_row += 1
-            log.error("error on %s: %s", job_id, detail)
-            if errors_in_a_row >= MAX_CONSECUTIVE_ERRORS:
-                log.error("Too many errors in a row, stopping. Check your key, balance and model name.")
+            if row is None:
                 break
-            continue
-        errors_in_a_row = 0
-        counts[status] += 1
-        log.info("%d/%d job %s: %s", sum(counts.values()), total, job_id, status)
+            job_id, desc, content_hash, *copied_values = row
+            seen.add(job_id)
+            copied = dict(zip(RAW_COPY.values(), copied_values))
+            copied["title"], copied["location"] = clean_fields(copied["source"], copied["title"], copied["location"])
 
+            try:
+                status, detail = extract_one(cur, job_id, desc, content_hash, copied, call)
+                posting_usage = save_usage(cur, call, job_id, copied["source"])   # same commit as the posting
+                conn.commit()                        # one posting at a time, so a crash loses nothing
+            except BaseException as e:               # incl. Ctrl-C: put the row back, but still save what was spent
+                conn.rollback()                      # (call.usages was not cleared, so it is still there)
+                release_claim(cur, job_id)
+                posting_usage = save_unsaved_usage(conn, cur, call, job_id, copied["source"])
+                if not isinstance(e, Exception):
+                    raise
+                status, detail = "error", f"{type(e).__name__}: {e}"
+            usage += posting_usage
+            if hasattr(call, "usages"):
+                call.usages.clear()
+
+            if status == "error":
+                counts["error"] += 1
+                errors_in_a_row += 1
+                log.error("error on %s: %s", job_id, detail)
+                if errors_in_a_row >= MAX_CONSECUTIVE_ERRORS:
+                    log.error("Too many errors in a row, stopping. Check your key, balance and model name.")
+                    break
+                continue
+            errors_in_a_row = 0
+            counts[status] += 1
+            log.info("%d/%d job %s: %s", sum(counts.values()), total, job_id, status)
+    finally:                                         # also after Ctrl-C
+        log_spend(cur, usage)
     cur.close()
     return counts
 

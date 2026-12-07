@@ -333,3 +333,117 @@ def test_a_category_or_rule_change_reclassifies_existing_rows(committing_db, mon
     cur.execute("SELECT is_target FROM raw_jobs WHERE id = %s", (rid,))
     assert cur.fetchone()[0] is True
     assert ex.classify_targets(cur) == 0              # nothing changed: nothing written
+
+
+# ───────────── token usage / cost ─────────────
+
+def test_cost_usd_uses_the_peak_prices():
+    # 1M hit tokens + 1M miss + 1M output = 0.006 + 0.30 + 1.20
+    assert ex.cost_usd(1_000_000, 1_000_000, 1_000_000) == pytest.approx(1.506)
+    assert ex.cost_usd(0, 0, 0) == 0
+
+
+class UsageLLM(FakeLLM):
+    """A fake that, like make_llm()'s call, records one usage dict per call."""
+    def __init__(self, reply=GOOD):
+        super().__init__(reply)
+        self.usages = []
+
+    def __call__(self, system, user):
+        self.usages.append({"prompt": 1000, "hit": 200, "miss": 800, "completion": 100})
+        return super().__call__(system, user)
+
+
+def test_run_records_usage_per_call_and_totals(committing_db):
+    rid = add_raw(committing_db, "A")
+    ex.run(conn=committing_db, call=UsageLLM())
+    cur = committing_db.cursor()
+    cur.execute("SELECT raw_job_id, source, prompt_tokens, cache_hit_tokens, cache_miss_tokens, "
+                "completion_tokens, cost_usd FROM llm_usage")
+    row = cur.fetchall()
+    expected = ex.cost_usd(200, 800, 100)
+    assert len(row) == 1 and row[0][:6] == (rid, "cib", 1000, 200, 800, 100)
+    assert float(row[0][6]) == pytest.approx(expected)
+
+
+def test_retries_count_as_separate_calls(committing_db):
+    add_raw(committing_db, "A")
+    ex.run(conn=committing_db, call=UsageLLM("not json"))     # fails both attempts
+    cur = committing_db.cursor()
+    cur.execute("SELECT count(*) FROM llm_usage")
+    assert cur.fetchone()[0] == ex.ATTEMPTS
+
+
+def test_a_fake_without_usage_records_nothing(committing_db):
+    add_raw(committing_db, "A")
+    ex.run(conn=committing_db, call=FakeLLM())
+    cur = committing_db.cursor()
+    cur.execute("SELECT count(*) FROM llm_usage")
+    assert cur.fetchone()[0] == 0
+
+
+def usage_rows(conn):
+    cur = conn.cursor()
+    cur.execute("SELECT raw_job_id, prompt_tokens FROM llm_usage ORDER BY id")
+    return cur.fetchall()
+
+
+def fake_openai(monkeypatch, usage, finish_reason="stop"):
+    """Replace the OpenAI client class so make_llm() gets a canned response. No network."""
+    from types import SimpleNamespace as NS
+    response = NS(usage=usage, choices=[NS(finish_reason=finish_reason, message=NS(content="{}"))])
+    client = NS(chat=NS(completions=NS(create=lambda **kw: response)))
+    monkeypatch.setattr(ex, "OpenAI", lambda **kw: client)
+    return ex.make_llm()
+
+
+def test_make_llm_records_deepseek_cache_fields(monkeypatch):
+    from types import SimpleNamespace as NS
+    call = fake_openai(monkeypatch, NS(prompt_tokens=1000, completion_tokens=50,
+                                       prompt_cache_hit_tokens=300, prompt_cache_miss_tokens=700))
+    assert call("s", "u") == "{}"
+    assert call.usages == [{"prompt": 1000, "hit": 300, "miss": 700, "completion": 50}]
+
+
+def test_make_llm_without_cache_fields_counts_all_prompt_as_miss(monkeypatch):
+    from types import SimpleNamespace as NS
+    call = fake_openai(monkeypatch, NS(prompt_tokens=1000, completion_tokens=50))
+    call("s", "u")
+    assert call.usages == [{"prompt": 1000, "hit": 0, "miss": 1000, "completion": 50}]
+
+
+def test_make_llm_records_usage_of_a_cut_off_reply(monkeypatch):
+    from types import SimpleNamespace as NS
+    call = fake_openai(monkeypatch, NS(prompt_tokens=10, completion_tokens=5), finish_reason="length")
+    with pytest.raises(ValueError):
+        call("s", "u")
+    assert len(call.usages) == 1
+
+
+def test_api_error_after_a_retry_saves_both_calls_and_releases_the_claim(committing_db):
+    rid = add_raw(committing_db, "A")
+
+    # 1st call fails with ValueError (the model gets a retry), 2nd with RuntimeError (an API error)
+    seq = [ValueError("too long"), RuntimeError("network down")]
+
+    def scripted(system, user):
+        scripted.usages.append({"prompt": 1000, "hit": 0, "miss": 1000, "completion": 10})
+        raise seq.pop(0)
+    scripted.usages = []
+
+    counts = ex.run(conn=committing_db, call=scripted, limit=1)
+    assert dict(counts) == {"error": 1}
+    assert usage_rows(committing_db) == [(rid, 1000), (rid, 1000)]
+    assert status_of(committing_db, rid) == ("complete", None)
+    assert scripted.usages == []
+
+
+def test_usage_is_saved_once_when_saving_the_posting_fails(committing_db, monkeypatch):
+    rid = add_raw(committing_db, "A")
+    monkeypatch.setattr(ex, "save_job", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db hiccup")))
+    call = UsageLLM()
+    counts = ex.run(conn=committing_db, call=call, limit=1)
+    assert dict(counts) == {"error": 1}
+    assert usage_rows(committing_db) == [(rid, 1000)]
+    assert status_of(committing_db, rid) == ("complete", None)
+    assert call.usages == []

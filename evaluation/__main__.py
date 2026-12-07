@@ -54,8 +54,17 @@ def main(argv=None):
               "set \"verified\": true")
         return 1
     if args.rerun:
-        from transformers.extractor import make_llm
-        predictions = gold.predict_rerun(records, args.source, make_llm())
+        from transformers.extractor import log_spend, make_llm, save_usage
+        import logging
+        logging.basicConfig(level=logging.INFO, format="%(message)s")   # so the spend summary shows
+        call = make_llm()
+        try:
+            predictions = gold.predict_rerun(records, args.source, call)
+        finally:        # these calls cost money even if the rerun stopped half way
+            cur = conn.cursor()
+            usage = save_usage(cur, call, None, args.source)
+            conn.commit()
+            log_spend(cur, usage)
         print(f"re-extracted {len(records)} gold posting(s) with the current prompt (nothing saved)\n")
     else:
         predictions = gold.predict_stored(conn, args.source, [x["external_id"] for x in records])

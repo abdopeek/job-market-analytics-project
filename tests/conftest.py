@@ -27,7 +27,7 @@ def committing_db(_test_db_ready):
         cur = conn.cursor()
         cur.execute("SELECT current_database()")
         assert cur.fetchone()[0] == "job_market_test", "refusing to truncate a non-test database"
-        cur.execute("TRUNCATE raw_jobs, jobs, extraction_failures RESTART IDENTITY")
+        cur.execute("TRUNCATE raw_jobs, jobs, extraction_failures, llm_usage RESTART IDENTITY")
         conn.commit()
 
     wipe()
