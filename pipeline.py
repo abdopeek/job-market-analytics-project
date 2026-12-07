@@ -15,6 +15,7 @@ from pathlib import Path
 from data_collectors.registry import SOURCES, get_collector
 from database.connection import get_connection
 from database.db import upsert_raw_jobs
+from database.dedup import compute_dedup
 
 log = logging.getLogger("pipeline")
 LOG_FILE = Path(__file__).resolve().parent / "logs" / "pipeline.log"
@@ -87,6 +88,14 @@ def main(argv=None):
                 conn.rollback()
                 log.exception("collecting %s failed", name)
                 failed = True
+        # after every source is in, mark jobs that appear on more than one board
+        try:
+            log.info("cross-source dedup: %d rows updated", compute_dedup(conn))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            log.exception("dedup failed")
+            failed = True
 
     if args.stage in ("extract", "all"):
         counts = extract_stage(conn, source=args.source, limit=args.limit if args.stage == "extract" else None)

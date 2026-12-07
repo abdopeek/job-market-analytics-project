@@ -83,3 +83,11 @@ CREATE TABLE IF NOT EXISTS llm_usage (
   completion_tokens  INTEGER,
   cost_usd           NUMERIC
 );
+
+-- ── cross-source duplicates (database/dedup.py) ────────────────────────────
+-- The same job posted on more than one board. Rows are marked, never deleted.
+ALTER TABLE raw_jobs
+  ADD COLUMN IF NOT EXISTS dedup_key           TEXT,     -- normalised title|company|governorate (NULL if title or company is empty)
+  ADD COLUMN IF NOT EXISTS cross_source_dup_of INTEGER;  -- id of the earliest-seen matching row from ANOTHER source; NULL = original
+
+CREATE INDEX IF NOT EXISTS raw_jobs_dedup_key_idx ON raw_jobs (dedup_key);

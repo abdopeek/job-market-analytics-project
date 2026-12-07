@@ -57,3 +57,9 @@ are never target.
 - Akhtaboot (akhtaboot.com): every page, including robots.txt, shows "Scheduled Maintenance". Retry later (mostly Jordan postings anyway).
 - Jobzella (jobzella.com): robots.txt has `User-agent: *` / `Disallow: /` (only Googlebot allowed). Not built.
 - Bayt (bayt.com): the terms page returns 403 to automated clients, so its terms could not be confirmed to allow automated access. Not built.
+
+## Cross-source duplicates
+- `database/dedup.py` (`python -m database.dedup`, also run at the end of `pipeline collect/all`) fills two `raw_jobs` columns; nothing is deleted: `dedup_key` = normalised `title|company|governorate`, and `cross_source_dup_of` = id of the earliest-seen (`collected_at`, then id) row with the same key on a DIFFERENT source (NULL = original). Analytics count each job once with `WHERE cross_source_dup_of IS NULL`.
+- Normalising: lowercase, punctuation removed, title cut at " - ..." / trailing "(...)" (same as `clean_title`), company via a small alias dict (CIB names), location cut to the governorate with Arabic governorate names mapped to English. Rows with no title/company or company "Confidential" get no key.
+- Rows more than 60 days apart (when both have `date_posted`) are treated as re-posts, not duplicates. CIB has no date, so it always matches within the window.
+- Limits: Forasna company/title are Arabic and Wuzzuf's are English, so Wuzzuf vs Forasna only matches when both are written the same way (rare, e.g. English brand names). Only exact normalised matches; no fuzzy matching, no description comparison. Re-posts on the same board are not touched. First run on the dev DB (2026-12-07, 710 Wuzzuf / 182 CIB / 30 Forasna) found 0 cross-source duplicates.
