@@ -34,7 +34,12 @@ def test_other_titles_are_not_target(title):
 
 def test_tech_category_makes_a_vague_title_target():
     assert is_target("Odoo Implementer", "IT/Software Development") is True
-    assert is_target("Testing Engineer", "Engineering - Other; IT/Software Development") is True
+    assert is_target("Testing Engineer", "IT/Software Development; Quality; Engineering - Telecom/Technology") is True
+
+
+def test_a_tech_category_listed_after_another_one_does_not_count_on_its_own():
+    assert is_target("Studio Manager", "Administration; IT/Software Development; Marketing/PR/Advertising") is False
+    assert is_target("Software Engineer", "Engineering - Other; IT/Software Development") is True   # title still counts
 
 
 def test_non_target_title_wins_over_a_tech_category():
