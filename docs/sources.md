@@ -51,3 +51,9 @@ are never target.
   - Some live postings have no description in the JSON-LD (about 1 in 5 in the first sample): `partial`, they keep title/company/location/date. The description is not in the visible page's structured data, so we do not recover it.
   - Salary and experience are in the JSON-LD / page but have no column; not stored.
   - No extraction prompt or cleaners yet (planned for M3); the extractor skips this source until then.
+
+## Checked and not built (2026-12-07)
+- Wzayef (wzayef.com): unreachable (connection refused / timed out from two networks), so robots.txt and terms could not be read. Retry later.
+- Akhtaboot (akhtaboot.com): every page, including robots.txt, shows "Scheduled Maintenance". Retry later (mostly Jordan postings anyway).
+- Jobzella (jobzella.com): robots.txt has `User-agent: *` / `Disallow: /` (only Googlebot allowed). Not built.
+- Bayt (bayt.com): the terms page returns 403 to automated clients, so its terms could not be confirmed to allow automated access. Not built.
