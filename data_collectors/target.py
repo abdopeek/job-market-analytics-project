@@ -5,7 +5,8 @@ posting just stays queued ('complete'), so widening the rules later is enough to
 
 Rules, in order:
   1. a title that names a non-target job (data entry, sales, recruiter, ...) -> not target, whatever else it says
-  2. the source's own category says tech (Wuzzuf "IT/Software Development")  -> target
+  2. the source's main category says tech (Wuzzuf "IT/Software Development")  -> target
+     (the first one listed: "Studio Manager" tagged "Administration; IT/Software Development; ..." is not)
   3. otherwise the title decides, by keywords                                  -> target or not
 
 Edit the lists below to change what counts; the extractor re-applies them to every row on its next run.
@@ -41,6 +42,6 @@ def is_target(title, category=None):
         return None
     if NOT_TARGET_RX.search(title):
         return False
-    if any(c in TECH_CATEGORIES for c in categories):
+    if categories and categories[0] in TECH_CATEGORIES:   # shortcut: assumes the first category is the main one
         return True
     return bool(TARGET_RX.search(title))
