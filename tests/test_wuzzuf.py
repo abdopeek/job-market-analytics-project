@@ -7,8 +7,8 @@ import pytest
 from data_collectors.base import COMPLETE, FAILED, PARTIAL
 from data_collectors.http import HttpError
 from data_collectors.registry import get_collector
-from data_collectors.wuzzuf import (WuzzufCollector, find_job_posting, html_to_text, parse_description,
-                                    parse_location, posting_id)
+from data_collectors.wuzzuf import (ROLES_KEY, WuzzufCollector, find_job_posting, find_work_roles, html_to_text,
+                                    parse_description, parse_location, posting_id)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "wuzzuf"
 BASE = "https://wuzzuf.net"
@@ -163,3 +163,38 @@ def test_parse_page_matches_what_collect_stored(tmp_path):
 
 def test_registry_builds_wuzzuf():
     assert get_collector("wuzzuf").source == "wuzzuf"
+
+
+# ── categories (Wuzzuf "work roles") and the cache ──
+def test_work_roles_come_from_this_posting_not_the_similar_jobs():
+    page = fixture("standard_engineer.html")          # its store also holds 12 similar jobs with other roles
+    assert find_work_roles(page, ENGINEER) == ["Engineering - Other"]
+    assert find_work_roles(page, "fo1acn6wstx5") == ["Engineering - Construction/Civil/Architecture",
+                                                     "Engineering - Mechanical/Electrical", "Engineering - Other"]
+
+
+@pytest.mark.parametrize("page", [None, "", "<html>no store</html>", "<script>Wuzzuf.initialStoreState = {broken</script>",
+                                  '<script>Wuzzuf.initialStoreState = {"entities": {}};</script>'])
+def test_no_or_broken_store_gives_no_roles(page):
+    assert find_work_roles(page, ENGINEER) == []
+
+
+def test_collect_stores_the_category(tmp_path):
+    http = FakeHttp({ENGINEER: fixture("standard_engineer.html")})
+    job = list(collector(tmp_path, http).collect(limit=1))[0]
+    assert job.category == "Engineering - Other"
+    assert json.loads(job.description_raw)[ROLES_KEY] == ["Engineering - Other"]
+
+
+def test_a_posting_without_roles_has_no_category(tmp_path):
+    http = FakeHttp({ENGINEER: fixture("with_salary.html").replace("iyikdarkrx8n", ENGINEER)})
+    assert list(collector(tmp_path, http).collect(limit=1))[0].category is None
+
+
+def test_a_cache_file_from_before_categories_is_fetched_once_more(tmp_path):
+    (tmp_path / f"{ENGINEER}.json").write_text(raw_of("standard_engineer.html"), encoding="utf-8")   # no roles key
+    http = FakeHttp({ENGINEER: fixture("standard_engineer.html")})
+    c = collector(tmp_path, http)
+    assert list(c.collect(limit=1))[0].category == "Engineering - Other"
+    list(c.collect(limit=1))
+    assert http.requested.count(ENGINEER_URL) == 1    # refreshed once, then served from the cache
