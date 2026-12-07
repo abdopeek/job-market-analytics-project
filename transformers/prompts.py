@@ -100,6 +100,7 @@ Rules:
 - Section titles vary ("Key Accountabilities", "What you'll do", "Duties", "Who you are", "المهام", "المتطلبات", ...). Judge by content, not by the exact wording.
 - A line like "Reconciliations: Perform monthly bank reconciliations." is ONE duty (or requirement), not a heading: put it in responsibilities (or qualifications / skills) as a normal line.
 - Inside responsibilities, a short line that only names a group of duties (for example "Strategy" or "Reporting:") with the duties on the following lines is a subsection heading. Put its line number in "subsection" for the group of lines below it. Duties before any such heading use "subsection": null.
+- Some postings have no list of duties and describe the work inside a paragraph ("You will design and maintain...", "The role involves...", "Responsible for..."). A whole line that says what the person will do is responsibilities, not purpose or ignore, even when it is long. Keep purpose for a short summary line that gives no concrete tasks. If the posting has no such line at all, do not invent one.
 - Lines under "Job Requirements" are qualifications or skills even if they read like a sentence. Lines under "Job Description" are usually responsibilities.
 - A short requirement such as "B2" (an English level) or "Graduated" still belongs in skills or qualifications, not ignore.
 - A line that continues the previous line (wrapped mid-sentence, starts in lowercase, or the previous line has no ending) goes in "wrapped" AND in the same category as the previous line.
@@ -138,7 +139,7 @@ PROMPTS = {
     ),
     "wuzzuf": SourcePrompt(
         source="wuzzuf",
-        version="v1",
+        version="v2",
         template=WUZZUF_TEMPLATE,
         omit=("Benefits", "What we offer", "About us", "About the company", "How to apply"),
     ),

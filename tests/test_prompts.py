@@ -45,3 +45,10 @@ def test_cib_prompt_is_unchanged_since_the_real_extractions_were_made():
 
 
 PINNED_CIB_V1_SHA256 = "f2e778f0df612e8eddb705d546dd7eb86094f8494b78ce65cd964e769dfa587a"
+
+
+def test_wuzzuf_v2_handles_paragraph_duties():
+    # v2 added the "duties inside a paragraph" rule; the version must change whenever that text does
+    p = get_prompt("wuzzuf")
+    assert p.version == "v2"
+    assert "inside a paragraph" in p.system()
