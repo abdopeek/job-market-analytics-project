@@ -19,4 +19,5 @@ One entry per source: where it comes from, how it is collected, and what it cann
   - Only postings in the sitemap (open ones). A posting that closes later stays in `raw_jobs` as it was; it is not marked closed.
   - A closed posting's URL redirects to a different job. The collector detects that (the id in the final URL differs) and stores it as `partial`.
   - Some postings are `Confidential` as the company; salary is in the JSON-LD but not stored (no column).
-  - No extraction prompt yet, so the extractor skips these rows until one is registered in `transformers/prompts.py`.
+- Extraction: own prompt `wuzzuf` v1 in `transformers/prompts.py` (knows the site's "Job Description" / "Job Requirements" titles, "Label: sentence" duty lines and hiring-ad noise). In `jobs` the location is cut to the governorate ("Mohandessin, Giza" -> "Giza"), like CIB. First run: 39 of 40 extracted; the one failure had its duties only inside a paragraph.
+- A full collect is slow, but it saves every 25 postings and logs progress, so it can be stopped and resumed (fetched postings come from the cache).

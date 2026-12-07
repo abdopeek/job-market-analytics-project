@@ -80,12 +80,67 @@ Example output:
 {"purpose":[2],"responsibilities":[{"subsection":4,"lines":[5,6,7]}],"qualifications":[9],"skills":[10],"headings":[1,3,8],"ignore":[],"wrapped":[7]}"""
 
 
+# Wuzzuf differs from CIB: the site itself adds the titles "Job Description" and "Job Requirements", the
+# employer's text inside often has its own titles, duties are often "Label: sentence" lines, and the text
+# is frequently a hiring ad (location, hours, salary, how to apply) mixed into the duties.
+WUZZUF_TEMPLATE = """You label the lines of a job posting from the Egyptian job board Wuzzuf. The posting is given as numbered lines like "[12] text". It can be from any industry and written in English, Arabic or a mix of both.
+
+Wuzzuf postings usually have two sections with the titles "Job Description" and "Job Requirements" (or their Arabic equivalents). The employer's own text inside them may add more titles such as "Key Responsibilities", "Requirements", "Skills" or "Benefits".
+
+Assign EVERY line number to exactly one category:
+- purpose: a paragraph that summarises the role (what it is for, what the person will achieve). Most Wuzzuf postings have none; then purpose is [].
+- responsibilities: duties and day-to-day tasks, grouped under their small heading when there is one.
+- qualifications: education, years of experience, certifications, licenses, and other conditions the candidate must meet (military service status, age, gender, place of residence, availability).
+- skills: technical skills, tools, software, languages, soft skills, competencies.
+- headings: lines that are only a section title (for example "Job Description", "Job Requirements", "Key Responsibilities:", "Skills").
+- ignore: everything that is not about the role itself: hiring announcements ("We're hiring", "Join our team"), company descriptions and marketing, job location, working hours and days, salary, benefits, perks, application instructions, emails, phone numbers, hashtags, page noise__EXTRA_OMIT__.
+
+Rules:
+- A section title is ALWAYS a "headings" line. purpose is only a paragraph, never a title.
+- Section titles vary ("Key Accountabilities", "What you'll do", "Duties", "Who you are", "المهام", "المتطلبات", ...). Judge by content, not by the exact wording.
+- A line like "Reconciliations: Perform monthly bank reconciliations." is ONE duty (or requirement), not a heading: put it in responsibilities (or qualifications / skills) as a normal line.
+- Inside responsibilities, a short line that only names a group of duties (for example "Strategy" or "Reporting:") with the duties on the following lines is a subsection heading. Put its line number in "subsection" for the group of lines below it. Duties before any such heading use "subsection": null.
+- Lines under "Job Requirements" are qualifications or skills even if they read like a sentence. Lines under "Job Description" are usually responsibilities.
+- A short requirement such as "B2" (an English level) or "Graduated" still belongs in skills or qualifications, not ignore.
+- A line that continues the previous line (wrapped mid-sentence, starts in lowercase, or the previous line has no ending) goes in "wrapped" AND in the same category as the previous line.
+- If requirements and skills are one combined list, put education, experience, certifications and candidate conditions under qualifications and everything else under skills.
+- Never write any posting text. Output line numbers only.
+- Every line number appears exactly once across purpose, responsibilities (including subsection), qualifications, skills, headings and ignore. "wrapped" is the only list that repeats numbers.
+
+Return only this JSON object:
+{"purpose":[...],"responsibilities":[{"subsection":<number or null>,"lines":[...]}],"qualifications":[...],"skills":[...],"headings":[...],"ignore":[...],"wrapped":[...]}
+
+Example input:
+[1] Job Description
+[2] We're Hiring | Accountant
+[3] Location: Nasr City
+[4] Key Responsibilities:
+[5] Journal Entries: Prepare and post daily journal entries.
+[6] Reconcile bank accounts and follow up on
+[7] outstanding items with the bank.
+[8] Job Requirements
+[9] Bachelor's degree in Accounting
+[10] 2-4 years of experience
+[11] Strong Excel skills
+[12] Completed military service
+[13] Send your CV to jobs@example.com
+
+Example output:
+{"purpose":[],"responsibilities":[{"subsection":null,"lines":[5,6,7]}],"qualifications":[9,10,12],"skills":[11],"headings":[1,4,8],"ignore":[2,3,13],"wrapped":[7]}"""
+
+
 PROMPTS = {
     "cib": SourcePrompt(
         source="cib",
         version="v1",
         template=CIB_TEMPLATE,
         omit=("Compliance", "Policies, Processes and Procedures", "Day-to-day operations"),
+    ),
+    "wuzzuf": SourcePrompt(
+        source="wuzzuf",
+        version="v1",
+        template=WUZZUF_TEMPLATE,
+        omit=("Benefits", "What we offer", "About us", "About the company", "How to apply"),
     ),
 }
 
