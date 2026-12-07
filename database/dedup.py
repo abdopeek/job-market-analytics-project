@@ -9,7 +9,7 @@ import re
 from collections import defaultdict
 from datetime import timedelta
 
-from transformers.cleaning import clean_cib_location, clean_title
+from transformers.cleaning import GOVERNORATES_AR, clean_cib_location, clean_title
 
 # Re-posts: if both rows have a date and they are further apart than this, they are different postings.
 MAX_DAYS_APART = 60
@@ -19,19 +19,6 @@ COMPANY_ALIASES = {
     "commercial international bank": "cib",
     "commercial international bank egypt": "cib",
     "cib egypt": "cib",
-}
-
-# Arabic governorate names -> the English spelling Wuzzuf and CIB use.
-GOVERNORATES_AR = {
-    "القاهرة": "cairo", "الجيزة": "giza", "الاسكندرية": "alexandria", "الإسكندرية": "alexandria",
-    "القليوبية": "qalubia", "الشرقية": "sharqia", "الغربية": "gharbia", "الدقهلية": "dakahlia",
-    "المنوفية": "monufya", "البحيرة": "beheira", "كفر الشيخ": "kafr el sheikh", "دمياط": "damietta",
-    "بورسعيد": "port said", "الاسماعيلية": "ismailia", "الإسماعيلية": "ismailia", "السويس": "suez",
-    "الفيوم": "fayoum", "بني سويف": "beni suef", "بنى سويف": "beni suef", "المنيا": "minya",
-    "اسيوط": "assiut", "أسيوط": "assiut", "سوهاج": "sohag", "قنا": "qena", "الاقصر": "luxor",
-    "الأقصر": "luxor", "اسوان": "aswan", "أسوان": "aswan", "البحر الاحمر": "red sea",
-    "البحر الأحمر": "red sea", "مطروح": "matruh", "جنوب سيناء": "south sinai",
-    "شمال سيناء": "north sinai", "الوادي الجديد": "new valley",
 }
 
 # Other English spellings (CIB's, mostly) -> Wuzzuf's spelling. Checked against the real data.

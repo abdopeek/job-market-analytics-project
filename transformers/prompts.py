@@ -130,6 +130,51 @@ Example output:
 {"purpose":[],"responsibilities":[{"subsection":null,"lines":[5,6,7]}],"qualifications":[9,10,12],"skills":[11],"headings":[1,4,8],"ignore":[2,3,13],"wrapped":[7]}"""
 
 
+# Forasna (sister site of Wuzzuf): mostly Arabic, sometimes English with Wuzzuf-style "Job Description" /
+# "Job Requirements" titles. Arabic postings use titles like "المهام المطلوبة:" and "المتطلبات:", often have
+# no purpose paragraph, and end with benefit lists (insurance, bonuses) and salary lines. Kept short on purpose.
+FORASNA_TEMPLATE = """You label the lines of a job posting from the Egyptian job board Forasna. The posting is given as numbered lines like "[12] text". It is mostly Arabic, sometimes English or a mix.
+
+Assign EVERY line number to exactly one category:
+- purpose: a short paragraph summarising the role ("Job Summary"). Often none; then [].
+- responsibilities: duties and tasks, grouped under their small heading when there is one. Titles like "المهام المطلوبة", "المهام الوظيفية", "المهام والمسؤوليات", "Key Responsibilities" introduce them.
+- qualifications: education, years of experience, certifications, licenses, and conditions the candidate must meet (military service, age, gender, residence). Titles like "المتطلبات", "الشروط", "المؤهلات المطلوبة", "Job Requirements".
+- skills: technical skills, tools, software, languages, soft skills, competencies.
+- headings: lines that are only a section title (with or without a trailing ":" or "-").
+- ignore: not about the role itself: hiring announcements ("تعلن شركة ... عن حاجتها"), company description, location, working hours and days, salary ("راتب"), benefits and perks ("المزايا", insurance, bonuses, transport), how to apply, phone numbers, WhatsApp, emails, separators like "-----", page noise__EXTRA_OMIT__.
+
+Rules:
+- A section title is ALWAYS a "headings" line. purpose is only a paragraph, never a title.
+- Judge by content, not exact wording. Plain unlabeled lists with no title are usually duties.
+- A short line naming a group of duties, with the duties on the following lines, is a subsection heading: put its line number in "subsection" for the lines below it. Duties before any such heading use "subsection": null.
+- Lines under the requirements title are qualifications or skills even if short ("مؤهل عالي", "B2"). A line like "Label: sentence" is ONE line, not a heading.
+- A whole line saying what the person will do is responsibilities even when long. Do not invent lines.
+- A line that continues the previous one (cut mid-sentence) goes in "wrapped" AND in the previous line's category.
+- If requirements and skills are one list, put education, experience, certifications and candidate conditions under qualifications and the rest under skills.
+- Never write posting text. Output line numbers only.
+- Every line number appears exactly once across purpose, responsibilities (including subsection), qualifications, skills, headings and ignore. "wrapped" is the only list that repeats numbers.
+
+Return only this JSON object:
+{"purpose":[...],"responsibilities":[{"subsection":<number or null>,"lines":[...]}],"qualifications":[...],"skills":[...],"headings":[...],"ignore":[...],"wrapped":[...]}
+
+Example input:
+[1] المهام المطلوبة:
+[2] متابعة المخزون وإعداد التقارير
+[3] استلام البضائع والتأكد من
+[4] مطابقتها للفاتورة
+[5] المتطلبات:
+[6] مؤهل عالي
+[7] خبرة لا تقل عن 3 سنوات
+[8] اجادة Excel
+[9] المزايا:
+[10] تأمين طبي
+[11] راتب مجزي + حوافز
+[12] التقديم بإرسال السيرة الذاتية على واتساب
+
+Example output:
+{"purpose":[],"responsibilities":[{"subsection":null,"lines":[2,3,4]}],"qualifications":[6,7],"skills":[8],"headings":[1,5,9],"ignore":[10,11,12],"wrapped":[4]}"""
+
+
 PROMPTS = {
     "cib": SourcePrompt(
         source="cib",
@@ -142,6 +187,12 @@ PROMPTS = {
         version="v2",
         template=WUZZUF_TEMPLATE,
         omit=("Benefits", "What we offer", "About us", "About the company", "How to apply"),
+    ),
+    "forasna": SourcePrompt(
+        source="forasna",
+        version="v1",
+        template=FORASNA_TEMPLATE,
+        omit=("المزايا", "What we offer", "About us"),
     ),
 }
 

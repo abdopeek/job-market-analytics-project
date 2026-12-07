@@ -1,6 +1,7 @@
 import pytest
 
-from transformers.cleaning import clean_cib_location, clean_fields, clean_title, clean_wuzzuf_location
+from transformers.cleaning import (clean_cib_location, clean_fields, clean_forasna_location, clean_title,
+                                   clean_wuzzuf_location)
 
 
 @pytest.mark.parametrize("raw, expected", [
@@ -64,3 +65,29 @@ def test_clean_wuzzuf_location(raw, expected):
 
 def test_clean_fields_wuzzuf():
     assert clean_fields("wuzzuf", "Accountant - Nasr City", "Nasr City, Cairo") == ("Accountant", "Cairo")
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("المهندسين, الجيزة", "Giza"),
+    ("باب شرق, الاسكندرية", "Alexandria"),
+    ("الساحل الشمالى, مطروح", "Matruh"),
+    ("الجيزة, الجيزة", "Giza"),
+    ("مدينة نصر, القاهرة; المهندسين, الجيزة", "Cairo; Giza"),
+    ("حي, مكان غير معروف", "مكان غير معروف"),   # unknown governorate stays as scraped
+    ("", None),
+    (None, None),
+])
+def test_clean_forasna_location(raw, expected):
+    assert clean_forasna_location(raw) == expected
+
+
+def test_forasna_fields_use_the_forasna_cleaners():
+    assert clean_fields("forasna", "محاسب - فرع", "السلام, القاهرة") == ("محاسب", "Cairo")
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("مضيف داخل فرع (لا يشترط خبرة - لا يقبل طلبة)", "مضيف داخل فرع"),
+    ("سائق (رخصة درجة اولا - ثانية) اسوان", "سائق"),
+])
+def test_clean_title_drops_a_parenthesis_cut_by_the_split(raw, expected):
+    assert clean_title(raw) == expected

@@ -52,3 +52,8 @@ def test_wuzzuf_v2_handles_paragraph_duties():
     p = get_prompt("wuzzuf")
     assert p.version == "v2"
     assert "inside a paragraph" in p.system()
+
+
+def test_forasna_prompt_is_registered_and_arabic_aware():
+    p = get_prompt("forasna")
+    assert p.version == "v1" and "المتطلبات" in p.system() and "المزايا" in p.omit

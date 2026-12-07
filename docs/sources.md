@@ -50,7 +50,7 @@ are never target.
   - An expired posting's URL still returns a page (after a 301 to its canonical slug, same id) but without a `JobPosting` block; it is stored as `partial`.
   - Some live postings have no description in the JSON-LD (about 1 in 5 in the first sample): `partial`, they keep title/company/location/date. The description is not in the visible page's structured data, so we do not recover it.
   - Salary and experience are in the JSON-LD / page but have no column; not stored.
-  - No extraction prompt or cleaners yet (planned for M3); the extractor skips this source until then.
+  - Extraction: prompt `forasna` v1 (Arabic/English section titles, benefit and salary lines ignored) and cleaners (clean_title; location -> English governorate, e.g. `المهندسين, الجيزة` -> `Giza`, unknown kept as scraped). Not yet run on real data.
 
 ## Checked and not built (2026-12-07)
 - Wzayef (wzayef.com): unreachable (connection refused / timed out from two networks), so robots.txt and terms could not be read. Retry later.
