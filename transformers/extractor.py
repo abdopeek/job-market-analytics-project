@@ -6,6 +6,7 @@ from collections import Counter
 
 from openai import OpenAI
 from transformers.cleaning import clean_fields
+from data_collectors.target import is_target
 from transformers.prompts import NoPromptError, PROMPTS, get_prompt, registered_sources
 from transformers.qualifications import parse_qualifications, DERIVED_VERSION
 
@@ -266,9 +267,27 @@ def eligible_sources(source=None):
     return registered_sources()
 
 
+def classify_targets(cur):
+    """Re-apply the free rule-based target filter (data_collectors/target.py) to every raw row and store
+    the answer in raw_jobs.is_target. Only rows whose answer changed are written, so this is cheap, and
+    editing the rules takes effect on the next run. Returns how many rows changed."""
+    cur.execute(f"SELECT {RAW_ID}, title, category, is_target FROM {RAW_TABLE}")
+    changed = [(new, row_id) for row_id, title, category, old in cur.fetchall()
+               if (new := is_target(title, category)) != old]
+    cur.executemany(f"UPDATE {RAW_TABLE} SET is_target = %s WHERE {RAW_ID} = %s", changed)
+    return len(changed)
+
+
 def count_ready(cur, source=None):
-    cur.execute(f"SELECT count(*) FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s AND source = ANY(%s)",
+    cur.execute(f"SELECT count(*) FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s AND source = ANY(%s) AND is_target",
                 (READY_STATUS, eligible_sources(source)))
+    return cur.fetchone()[0]
+
+
+def count_not_target(cur, source=None):
+    """Queued rows left alone because they are not data/tech roles (they stay 'complete')."""
+    cur.execute(f"SELECT count(*) FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s AND source = ANY(%s) "
+                "AND is_target IS NOT TRUE", (READY_STATUS, eligible_sources(source)))
     return cur.fetchone()[0]
 
 
@@ -284,7 +303,7 @@ def claim_next(cur, source=None, skip_ids=()):
     claimed are skipped, so two runs never send the same posting to the model. None when the queue is empty."""
     sql = (f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s, claimed_at = now() WHERE {RAW_ID} = ("
            f"SELECT {RAW_ID} FROM {RAW_TABLE} WHERE {RAW_STATUS} = %s AND {RAW_ID} <> ALL(%s) "
-           "AND source = ANY(%s)")
+           "AND source = ANY(%s) AND is_target")
     params = [CLAIMED_STATUS, READY_STATUS, list(skip_ids), eligible_sources(source)]
     sql += (f" ORDER BY {RAW_ID} FOR UPDATE SKIP LOCKED LIMIT 1) "
             f"RETURNING {RAW_ID}, {RAW_DESC}, content_hash, {', '.join(RAW_COPY)}")
@@ -443,12 +462,14 @@ def run(limit=None, source=None, conn=None, call=None):
     cur = conn.cursor()
     release_stale_claims(cur)
     backfill_job_hashes(cur)
+    reclassified = classify_targets(cur)
     conn.commit()
 
     total = count_ready(cur, source)
     if limit:
         total = min(total, limit)
-    log.info("%d postings to extract", total)
+    log.info("%d postings to extract (%d target flags updated; %d queued postings skipped: not a data/tech role)",
+             total, reclassified, count_not_target(cur, source))
     if not source:
         for src, n in count_without_prompt(cur).items():
             log.warning("%d queued %s posting(s) skipped: no prompt registered for %r in transformers/prompts.py",

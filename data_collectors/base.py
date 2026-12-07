@@ -21,6 +21,7 @@ class RawJob:
     parse_status: str
     date_posted: Optional[str] = None
     extract_status: Optional[str] = None
+    category: Optional[str] = None      # the source's own category tag(s), '; '-separated, if it has any
 
     def to_dict(self):
         return asdict(self)
