@@ -9,6 +9,15 @@ def test_schema_has_new_columns(db):
     assert {"content_hash", "last_seen_at", "collected_at", "parse_status", "category", "is_target"} <= cols
 
 
+def test_applying_schema_again_is_safe(db):
+    from database.migrate import apply_schema
+    apply_schema(db)   # the fixture already applied it once; a second run must not fail (ADD COLUMN IF NOT EXISTS)
+    cur = db.cursor()
+    cur.execute("SELECT count(*) FROM information_schema.columns "
+                "WHERE table_name = 'raw_jobs' AND column_name = 'is_target'")
+    assert cur.fetchone()[0] == 1
+
+
 def test_raw_jobs_unique_on_source_and_external_id(db):
     cur = db.cursor()
     cur.execute("INSERT INTO raw_jobs (source, external_id) VALUES ('t', '1')")

@@ -4,7 +4,7 @@ from data_collectors.target import is_target
 
 
 @pytest.mark.parametrize("title", [
-    "Data Analyst", "Senior Data Engineer", "BI Developer", "Power BI Specialist", "Business Intelligence Analyst",
+    "Data Analyst", "Data Engineer", "Backend Developer", "Senior Data Engineer", "BI Developer", "Power BI Specialist", "Business Intelligence Analyst",
     "Data Governance Specialist", "Agentic AI Engineer", "Machine Learning Engineer", "Software Engineer",
     "Back-End Developer (Node.js)", "Full Stack Developer", "Frontend Engineer", "Flutter Developer",
     "Senior .NET Developer", "DevOps Engineer", "Database Senior Administrator", "SQL Developer",
@@ -20,6 +20,7 @@ def test_tech_and_data_titles_are_target(title):
     "Data Entry Clerk",                      # has "data" but is not a data role
     "Data Entry Specialist - Arabic",
     "Field Data Collector",
+    "Data Center Technician", "Data Center Engineer (Outsource)",   # facilities / infrastructure, not data roles
     "Software Sales Executive",              # sales, even if it sells software
     "IT Recruiter",
     "Technical Office Engineer",             # "engineer" alone is not tech

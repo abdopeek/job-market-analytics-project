@@ -4,7 +4,7 @@ Only target postings are sent to the LLM. Everything is still collected into raw
 posting just stays queued ('complete'), so widening the rules later is enough to extract it.
 
 Rules, in order:
-  1. a title that names a non-target job (data entry, sales, recruiter, ...) -> not target, whatever else it says
+  1. a title that names a non-target job (data entry, data center, sales, recruiter, ...) -> not target, whatever else it says
   2. the source's main category says tech (Wuzzuf "IT/Software Development")  -> target
      (the first one listed: "Studio Manager" tagged "Administration; IT/Software Development; ..." is not)
   3. otherwise the title decides, by keywords                                  -> target or not
@@ -19,7 +19,8 @@ TECH_CATEGORIES = {"it/software development"}
 # Titles with these are never target, even with a tech word in them ("Data Entry Clerk", "Software Sales").
 NOT_TARGET_RX = re.compile(
     r"data\s*entry|data\s+collect(or|ion)|\bsales\b|\brecruit(er|ment)\b|talent\s+acquisition"
-    r"|\bcall\s*cent(er|re)\b|telesales|\bcashier\b|\bdriver\b",
+    r"|\bcall\s*cent(er|re)\b|telesales|\bcashier\b|\bdriver\b"
+    r"|data\s*cent(er|re)",                  # data-center facilities roles are infrastructure/ops, not data roles
     re.I)
 
 # Words in a title that mean a data or tech role.
