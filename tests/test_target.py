@@ -1,0 +1,56 @@
+import pytest
+
+from data_collectors.target import is_target
+
+
+@pytest.mark.parametrize("title", [
+    "Data Analyst", "Senior Data Engineer", "BI Developer", "Power BI Specialist", "Business Intelligence Analyst",
+    "Data Governance Specialist", "Agentic AI Engineer", "Machine Learning Engineer", "Software Engineer",
+    "Back-End Developer (Node.js)", "Full Stack Developer", "Frontend Engineer", "Flutter Developer",
+    "Senior .NET Developer", "DevOps Engineer", "Database Senior Administrator", "SQL Developer",
+    "Test Automation Engineer", "Cyber Security Analyst", "DEVSECOPS SENIOR ANALYST", "NETWORK SECURITY ENGINEER",
+    "Information Systems Security Analyst", "SOC Integration Engineer", "IDENTITY ACCESS MANAGEMENT ENGINEER", "ETL Developer", "Python Developer",
+    "مطور برمجيات Software Developer",       # mixed Arabic / English title
+])
+def test_tech_and_data_titles_are_target(title):
+    assert is_target(title) is True
+
+
+@pytest.mark.parametrize("title", [
+    "Data Entry Clerk",                      # has "data" but is not a data role
+    "Data Entry Specialist - Arabic",
+    "Field Data Collector",
+    "Software Sales Executive",              # sales, even if it sells software
+    "IT Recruiter",
+    "Technical Office Engineer",             # "engineer" alone is not tech
+    "Accountant", "Teller", "HR Business Partner", "Pattern Maker", "Customer Support Specialist",
+    "Mechanical Maintenance Engineer", "Brand Manager", "Quality Engineer",
+    "Email Marketing Specialist",            # "ai" inside a word must not match
+    "Container Driver", "IT INTERNAL AUDITOR", "Pre-Sales / Solutions Engineer",
+])
+def test_other_titles_are_not_target(title):
+    assert is_target(title) is False
+
+
+def test_tech_category_makes_a_vague_title_target():
+    assert is_target("Odoo Implementer", "IT/Software Development") is True
+    assert is_target("Testing Engineer", "Engineering - Other; IT/Software Development") is True
+
+
+def test_non_target_title_wins_over_a_tech_category():
+    assert is_target("Data Entry Clerk", "IT/Software Development") is False
+    assert is_target("Sales Executive", "IT/Software Development") is False
+
+
+def test_other_categories_fall_back_to_the_title():
+    assert is_target("Data Analyst", "Accounting/Finance") is True
+    assert is_target("Accountant", "Accounting/Finance") is False
+
+
+@pytest.mark.parametrize("title, category", [(None, None), ("", ""), ("  ", " ; ")])
+def test_nothing_to_judge_is_none(title, category):
+    assert is_target(title, category) is None
+
+
+def test_case_does_not_matter():
+    assert is_target("DATA ANALYST") is True and is_target("data entry clerk") is False

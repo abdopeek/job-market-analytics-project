@@ -17,14 +17,14 @@ class FakeCollector:
         return iter(self.jobs[:limit] if limit else self.jobs)
 
 
-def raw(external_id, text=POSTING, status=COMPLETE, title="TELLER - Tanta Branch"):
+def raw(external_id, text=POSTING, status=COMPLETE, title="DATA ANALYST - Tanta Branch"):
     return RawJob(source="cib", external_id=external_id, title=title, company="Bank",
                   location="Egypt-Gharbia-TANTA", url="http://x", description_raw="<html/>",
                   description=text if status == COMPLETE else None, parse_status=status)
 
 
 def test_collect_then_extract_end_to_end_and_both_are_idempotent(committing_db):
-    collector = FakeCollector(raw("A"), raw("B", title="TELLER - Banha Branch"), raw("C", status=PARTIAL))
+    collector = FakeCollector(raw("A"), raw("B", title="DATA ANALYST - Banha Branch"), raw("C", status=PARTIAL))
     calls = []
 
     def llm(system, user):
