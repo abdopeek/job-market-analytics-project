@@ -233,3 +233,44 @@ def test_years_fall_back_to_the_site_box_only_when_the_model_found_none(box, mod
     parsed, status, _ = ex.process(POSTING, "wuzzuf", scripted(model), box)
     assert status == ex.DONE_STATUS and (parsed["min_yoe"], parsed["max_yoe"]) == expected
     assert bool(parsed.get("years_from_box")) == (expected != (model["min_yoe"], model["max_yoe"]))
+
+
+# ── skill noise filter (G2 round 3) ──
+def kept_skills(skills, text="Python SQL Odoo accounting module AWS iOS Windows"):
+    parsed, _ = ex.validate(dict(GOOD, skills=skills, certifications=[]), text)
+    return parsed["skills"]
+
+
+def test_plural_forms_of_stop_words_are_dropped():
+    assert kept_skills(["integrations", "Bugs", "functions", "Integration"], "integrations bugs functions") == []
+
+
+def test_real_skills_survive_the_s_stripping():
+    real = ["AWS", "iOS", "Windows", "Pandas", "Kubernetes", "Analytics", "Relational databases",
+            "incident response", "SAP CO", "Odoo accounting"]
+    assert kept_skills(real, " ".join(real)) == real
+
+
+def test_arabic_generic_words_dropped():
+    text = "البرامج التطبيقات الإنترنت الحاسب الآلي"
+    assert kept_skills(["البرامج", "التطبيقات", "الإنترنت", "الحاسب الآلي"], text) == []
+
+
+def test_degree_fields_scopus_and_fragments_dropped():
+    names = ["Computer Science", "Business Administration", "Information Systems", "Scopus", "ISI",
+             "relational", "OS", "incident", "CO", "selection", "frameworks", "validation"]
+    assert kept_skills(names, " ".join(names)) == []
+
+
+def test_accounting_dropped_only_when_degree_only():
+    assert kept_skills(["Accounting"], "Bachelor in accounting or finance") == []
+    assert kept_skills(["Accounting"], "Bachelor in accounting\nYou will do accounting for clients") == ["Accounting"]
+
+
+def test_skill_filter_report_counts():
+    rows = [(["bugs", "Python", "OS"], "bugs Python OS", None),
+            (["bug", "Accounting"], "Bachelor of accounting. bug", None),
+            (["Python"], "Python", None)]
+    rep = ex.skill_filter_report(rows)
+    assert rep["cut_word"] == {"items": 2, "postings": 2, "top": [("bugs", 1), ("bug", 1)]}
+    assert rep["fragment"]["items"] == 1 and rep["accounting_degree_only"]["postings"] == 1

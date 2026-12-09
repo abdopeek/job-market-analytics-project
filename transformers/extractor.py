@@ -82,13 +82,36 @@ INVISIBLE[0xA0] = " "
 
 LEVELS = ["high_school", "diploma", "bachelor", "master", "phd"]   # the allowed education_level values
 MAX_YEARS = 40
+def squash(text):
+    """Lower-case and collapse whitespace, so 'Power  BI' matches 'power bi'."""
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def stop_key(item):
+    """Lower-case, squeeze spaces and strip ONE trailing "s", so "bugs" and "bug" compare equal.
+    Used on both the stop lists and the item, so real skills ("AWS", "iOS", "Pandas") only collide
+    if a stop word has the same key (none does)."""
+    k = squash(item)
+    return k[:-1] if k.endswith("s") else k
+
+
+# rule name -> stop words, each rule with its G2 reason. Keys are compared through stop_key().
 # Single generic words are never a skill. G2 round 2: generic Wuzzuf keyword tags kept slipping into skills
 # despite the prompt, so validate() drops exact matches (case-insensitive) as a safety net.
-GENERIC_SKILLS = {"development", "design", "engineering", "management", "product", "planning", "sales",
-                  "business", "marketing", "operations", "technology",
-                  # G2 round 3: single words cut out of a sentence ("web", "manual" from "manual testing")
-                  "web", "functional", "manual", "backend", "frontend", "integration", "configuration",
-                  "resourcing", "timelines", "sanity"}
+RULES = {
+    "generic_word": {"development", "design", "engineering", "management", "product", "planning", "sales",
+                     "business", "marketing", "operations", "technology"},                 # G2 round 2
+    "cut_word": {"web", "functional", "manual", "backend", "frontend", "integration", "configuration",
+                 "resourcing", "timelines", "sanity", "bug", "function"},   # round 3: words cut out of a phrase
+    "arabic_generic": {"البرامج", "التطبيقات", "الإنترنت", "الحاسب الآلي"},          # round 3: generic Arabic words
+    "degree_field": {"computer science", "business administration", "information systems"},   # round 3
+    "journal_index": {"scopus", "isi"},                                                # round 3: not skills
+    "fragment": {"relational", "os", "incident", "co", "selection", "frameworks", "validation"},   # round 3
+}
+RULE_KEYS = {name: {stop_key(w) for w in words} for name, words in RULES.items()}
+# "Accounting" is a skill when the posting asks for it, but noise when it only names a degree field
+DEGREE_LINE = re.compile(r"\b(degree|bachelor|bsc|b\.sc|graduate|faculty|diploma|university|education)|"
+                         r"بكالوريوس|كلية|ليسانس|خريج|مؤهل")
 MIN_POSTING_CHARS = 30      # shorter than this is not a posting; no model call
 
 
@@ -115,11 +138,6 @@ def build_user(posting, details, title=None):
     return head + posting + ("\n\nJob details from the site:\n" + details if details else "")
 
 
-def squash(text):
-    """Lower-case and collapse whitespace, so 'Power  BI' matches 'power bi'."""
-    return re.sub(r"\s+", " ", text).strip().lower()
-
-
 def in_text(item, haystack):
     """Is item in the text? ASCII items must be whole words ("R" must not match "required", "Go" not "good");
     Arabic items match as plain substrings because prefixes like و/ال/ب attach to the word."""
@@ -127,6 +145,29 @@ def in_text(item, haystack):
         # neighbours checked are Latin letters/digits only, so "والSQL" (Arabic prefix glued on) still matches
         return re.search(r"(?<![A-Za-z0-9_])" + re.escape(item) + r"(?![A-Za-z0-9_])", haystack) is not None
     return item in haystack
+
+
+def skill_rule(item, source_text):
+    """Name of the rule that drops this skill as noise, or None to keep it."""
+    k = stop_key(item)
+    for name, keys in RULE_KEYS.items():
+        if k in keys:
+            return name
+    if k == "accounting":
+        lines = [ln for ln in source_text.lower().split("\n") if "accounting" in ln]
+        # no mention at all: keep it (the "not found in the posting" check deals with it)
+        if lines and all(DEGREE_LINE.search(ln) for ln in lines):
+            return "accounting_degree_only"
+    return None
+
+
+def filter_skills(items, source_text):
+    """Split a skill list into (kept, [(item, rule), ...]). Shared by validate() and the report."""
+    kept, dropped = [], []
+    for item in items:
+        rule = skill_rule(item, source_text)
+        (dropped.append((item, rule)) if rule else kept.append(item))
+    return kept, dropped
 
 
 def validate(out, source_text):
@@ -163,8 +204,9 @@ def validate(out, source_text):
             if not k or k in seen:          # blank or repeated (case-insensitive): just drop it
                 continue
             seen.add(k)
-            if key == "skills" and k in GENERIC_SKILLS:
-                log.info("dropping generic skill %r", item)    # dropped, never a failure: a retry would cost money
+            rule = skill_rule(item, source_text) if key == "skills" else None
+            if rule:
+                log.info("dropping skill %r (%s)", item, rule)    # dropped, never a failure: a retry would cost money
                 continue
             clean.append(item.strip())
         absent = [i for i in clean if not in_text(squash(i), haystack)]
@@ -595,6 +637,35 @@ def run(limit=None, source=None, conn=None, call=None, max_spend=RUN_SPEND_CAP):
     return counts
 
 
+def skill_filter_report(rows):
+    """Dry run: what would the skill filter remove from stored skills? rows = (skills, description,
+    source_fields) tuples. Returns {rule: {"items": n, "postings": n, "top": [(text, n), ...]}}."""
+    items, postings, texts = Counter(), Counter(), {}
+    for skills, description, source_fields in rows:
+        source_text = clean_posting(description) + "\n" + details_text(source_fields)   # same as process()
+        _, dropped = filter_skills(skills or [], source_text)
+        for rule in {r for _, r in dropped}:
+            postings[rule] += 1
+        for item, rule in dropped:
+            items[rule] += 1
+            texts.setdefault(rule, Counter())[item] += 1
+    return {rule: {"items": items[rule], "postings": postings[rule], "top": texts[rule].most_common(10)}
+            for rule in items}
+
+
+def print_skill_filter_report(conn):
+    """Read-only: runs one SELECT over extracted target postings and prints the report."""
+    cur = conn.cursor()
+    cur.execute(f"SELECT j.skills, r.description, r.source_fields FROM jobs j JOIN {RAW_TABLE} r "
+                f"ON r.{RAW_ID} = j.raw_job_id WHERE r.{RAW_STATUS} = 'extracted' AND r.is_target")
+    rows = cur.fetchall()
+    report = skill_filter_report(rows)
+    print(f"{len(rows)} extracted target postings")
+    for rule, r in sorted(report.items()):
+        print(f"{rule}: {r['items']} items removed from {r['postings']} postings")
+        print("   top:", ", ".join(f"{t} x{n}" for t, n in r["top"]))
+
+
 if __name__ == "__main__":
     import argparse
     from pathlib import Path
@@ -611,9 +682,13 @@ if __name__ == "__main__":
                     help="re-queue needs_review rows that their source's current prompt version has not failed on yet")
     ap.add_argument("--requeue-old", action="store_true",
                     help="re-queue extracted target rows made by an older prompt version (re-extraction costs money)")
+    ap.add_argument("--skill-filter-report", action="store_true",
+                    help="dry run: count the stored skills the noise filter would remove (writes nothing)")
     args = ap.parse_args()
 
-    if args.print_migration:
+    if args.skill_filter_report:
+        print_skill_filter_report(get_connection())
+    elif args.print_migration:
         print((Path(__file__).resolve().parent.parent / "database" / "schema.sql").read_text(encoding="utf-8"))
     else:
         connection = get_connection()
