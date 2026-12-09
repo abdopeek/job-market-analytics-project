@@ -234,6 +234,21 @@ def test_review_rows_without_a_failure_record_are_requeued(committing_db):
     assert status_of(committing_db, rid)[0] == "complete"
 
 
+def test_requeue_old_requeues_only_rows_made_by_an_older_prompt(committing_db, monkeypatch):
+    old = add_raw(committing_db, "A")
+    ex.run(conn=committing_db, call=FakeLLM())
+    cur = committing_db.cursor()
+    assert ex.requeue_old(cur) == 0                               # made by the current prompt: left alone
+    bump_prompt(monkeypatch, "cib")
+    not_target = add_raw(committing_db, "B", text=OTHER_POSTING, status="extracted")
+    cur.execute("UPDATE raw_jobs SET is_target = FALSE WHERE id = %s", (not_target,))
+    assert ex.requeue_old(cur) == 1
+    committing_db.commit()
+    assert status_of(committing_db, old)[0] == "complete" and status_of(committing_db, not_target)[0] == "extracted"
+    ex.run(conn=committing_db, call=FakeLLM())
+    assert status_of(committing_db, old)[0] == "extracted" and job_row(committing_db, old)[7] == "v99"
+
+
 # ── claims ──
 def test_claim_next_skips_a_row_another_run_holds(committing_db):
     rid = add_raw(committing_db, "A")

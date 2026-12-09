@@ -385,6 +385,20 @@ def requeue_review(cur):
     return total
 
 
+def requeue_old(cur):
+    """Put extracted target rows whose jobs row was made by an older prompt version back in the queue, so
+    the next run re-extracts them (costs one LLM call each; the owner approves before this is run).
+    save_job then overwrites their five fields; the old-design columns keep their values."""
+    total = 0
+    for source, prompt in PROMPTS.items():
+        cur.execute(
+            f"UPDATE {RAW_TABLE} SET {RAW_STATUS} = %s WHERE {RAW_STATUS} = %s AND source = %s AND is_target "
+            f"AND {RAW_ID} IN (SELECT raw_job_id FROM jobs WHERE prompt_version IS DISTINCT FROM %s)",
+            (READY_STATUS, "extracted", source, prompt.version))
+        total += cur.rowcount
+    return total
+
+
 def save_usage(cur, call, job_id, source):
     """Insert one llm_usage row per API call made since call.usages was last cleared. Insert only: the
     caller clears call.usages AFTER its commit succeeds, so a failed commit can be retried without losing
@@ -553,6 +567,8 @@ if __name__ == "__main__":
     ap.add_argument("--print-migration", action="store_true", help="print database/schema.sql")
     ap.add_argument("--retry-review", action="store_true",
                     help="re-queue needs_review rows that their source's current prompt version has not failed on yet")
+    ap.add_argument("--requeue-old", action="store_true",
+                    help="re-queue extracted target rows made by an older prompt version (re-extraction costs money)")
     args = ap.parse_args()
 
     if args.print_migration:
@@ -562,5 +578,9 @@ if __name__ == "__main__":
         if args.retry_review:
             cursor = connection.cursor()
             print(f"{requeue_review(cursor)} needs_review row(s) re-queued")
+            connection.commit()
+        if args.requeue_old:
+            cursor = connection.cursor()
+            print(f"{requeue_old(cursor)} old-prompt row(s) re-queued")
             connection.commit()
         print(dict(run(limit=args.limit, source=args.source, conn=connection, max_spend=args.max_spend)))

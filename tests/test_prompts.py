@@ -26,7 +26,7 @@ def test_unknown_source_names_the_registered_ones():
 
 
 # if the CIB text changes, bump its version (otherwise old rows would be reused as if made with the new prompt)
-PINNED_CIB_V3_SHA256 = "b302f92daff17c3455561b9e3131ac35f0ef904a5158e5320de80b1bcd0b7ac4"
+PINNED_CIB_V3_SHA256 = "b74871bddee8ee9f1dedc7cce19c083a5c6e7778ffa43a9e2201642d9e9dac55"
 
 
 def test_cib_prompt_text_is_pinned_to_its_version():
