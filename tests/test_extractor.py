@@ -71,6 +71,19 @@ def test_preferred_certification_is_accepted_and_invented_one_is_not():
     assert "PMP" in check(dict(GOOD, certifications=["PMP"]))[1][0]
 
 
+def test_generic_skill_words_are_dropped_but_real_skills_kept():
+    text = POSTING + "\nkeywords: Development, Product Management, Design Patterns"
+    parsed, problems = check(dict(GOOD, skills=["Python", "DEVELOPMENT", " design ", "Sales", "Product Management",
+                                                "Design Patterns"]), text)
+    assert problems == [] and parsed["skills"] == ["Python", "Product Management", "Design Patterns"]
+
+
+def test_process_succeeds_when_the_model_returns_a_generic_skill_not_in_the_text():
+    call = scripted(dict(GOOD, skills=["Python", "Marketing"]))     # "Marketing" is not in POSTING
+    parsed, status, _ = ex.process(POSTING, "cib", call)
+    assert status == ex.DONE_STATUS and parsed["skills"] == ["Python"] and len(call.calls) == 1
+
+
 def test_duplicate_skills_are_dropped_silently():
     parsed, problems = check(dict(GOOD, skills=["Python", "python", " Python "]))
     assert problems == [] and parsed["skills"] == ["Python"]

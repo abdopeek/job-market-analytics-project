@@ -82,6 +82,10 @@ INVISIBLE[0xA0] = " "
 
 LEVELS = ["high_school", "diploma", "bachelor", "master", "phd"]   # the allowed education_level values
 MAX_YEARS = 40
+# Single generic words are never a skill. G2 round 2: generic Wuzzuf keyword tags kept slipping into skills
+# despite the prompt, so validate() drops exact matches (case-insensitive) as a safety net.
+GENERIC_SKILLS = {"development", "design", "engineering", "management", "product", "planning", "sales",
+                  "business", "marketing", "operations", "technology"}
 MIN_POSTING_CHARS = 30      # shorter than this is not a posting; no model call
 
 
@@ -154,6 +158,9 @@ def validate(out, source_text):
             if not k or k in seen:          # blank or repeated (case-insensitive): just drop it
                 continue
             seen.add(k)
+            if key == "skills" and k in GENERIC_SKILLS:
+                log.info("dropping generic skill %r", item)    # dropped, never a failure: a retry would cost money
+                continue
             clean.append(item.strip())
         absent = [i for i in clean if not in_text(squash(i), haystack)]
         if absent:
