@@ -171,3 +171,89 @@ def format_score(result):
     if unknown:
         lines.append(f"{unknown} row(s) had a mark I did not recognise (use y/n/yes/no/1/0) and were ignored")
     return "\n".join(lines)
+
+
+# ───────── rerun: the CURRENT prompt on the postings you already marked (nothing is saved to jobs) ─────────
+RERUN_FILE = DEFAULT_FILE.with_name("spot_check_rerun.csv")
+DEFAULT_EXCLUDE = "45,47,87"        # CIB postings taken down: cannot be checked any more
+RERUN_COLUMNS = ["raw_job_id", "source", "title", "correct", "notes",
+                 "old_min_yoe", "old_max_yoe", "old_education", "old_certifications", "old_skills",
+                 "new_status", "new_min_yoe", "new_max_yoe", "new_education", "new_certifications", "new_skills",
+                 "problems", "site_experience", "site_education"]
+
+
+def rerun_rows(conn, marked, call, max_spend, exclude=(), emit=None):
+    """Re-extract each marked posting with the current prompt. Returns (output rows, counts, usage).
+    Reads raw_jobs, writes only llm_usage (committed after each posting, so spent money is never lost).
+    emit(row) is called as each row finishes, so the caller can save it to disk straight away."""
+    from collections import Counter
+    from transformers.extractor import (DONE_STATUS, MAX_CONSECUTIVE_ERRORS, log_spend, process, save_unsaved_usage,
+                                        save_usage, spend_stop_reason, total_spent)
+    cur = conn.cursor()
+    usage, counts, out, errors_in_a_row = Counter(), Counter(), [], 0
+    try:
+        for m in marked:
+            raw_id = int(m["raw_job_id"])
+            if raw_id in exclude:
+                continue
+            reason = spend_stop_reason(usage["cost"], total_spent(cur), max_spend)
+            if reason:                                  # checked before the next posting is sent
+                print(f"stopping: {reason}")
+                break
+            found = None
+            try:
+                cur.execute("SELECT source, description, source_fields FROM raw_jobs WHERE id = %s", (raw_id,))
+                found = cur.fetchone()
+                if found:
+                    parsed, status, problems = process(found[1], found[0], call, found[2])
+                else:
+                    parsed, status, problems = None, "error", ["raw_jobs row not found"]
+                posting_usage = save_usage(cur, call, raw_id, m["source"])
+                conn.commit()
+            except BaseException as e:                  # incl. Ctrl-C: still save what was spent
+                conn.rollback()                         # (save_unsaved_usage also calls release_claim: harmless,
+                usage += save_unsaved_usage(conn, cur, call, raw_id, m["source"])   # this row is never claimed)
+                if hasattr(call, "usages"):
+                    call.usages.clear()
+                if not isinstance(e, Exception):
+                    raise
+                parsed, status, problems = None, "error", [f"{type(e).__name__}: {e}"]
+            else:
+                usage += posting_usage
+                if hasattr(call, "usages"):             # only after the commit succeeded
+                    call.usages.clear()
+            counts[status] += 1
+            row = {"raw_job_id": m["raw_job_id"], "source": m["source"], "title": m["title"],
+                   "correct": m.get("correct", ""), "notes": m.get("notes", ""),
+                   "old_min_yoe": m.get("min_yoe", ""), "old_max_yoe": m.get("max_yoe", ""),
+                   "old_education": m.get("education_level", ""), "old_certifications": m.get("certifications", ""),
+                   "old_skills": m.get("skills", ""), "new_status": status, "problems": " ; ".join(problems)}
+            if status == DONE_STATUS:
+                row.update(new_min_yoe=parsed["min_yoe"], new_max_yoe=parsed["max_yoe"],
+                           new_education=parsed["education_level"], new_certifications=_join(parsed["certifications"]),
+                           new_skills=_join(parsed["skills"]))
+            row["site_experience"], row["site_education"], _ = site_fields(found[2] if found else None)
+            out.append(row)
+            if emit:
+                emit(row)
+            errors_in_a_row = errors_in_a_row + 1 if status == "error" else 0
+            if errors_in_a_row >= MAX_CONSECUTIVE_ERRORS:
+                print("too many errors in a row, stopping (check key, balance, model name)")
+                break
+    finally:                                            # also after Ctrl-C
+        conn.rollback()                                 # an aborted transaction must not hide the real error
+        log_spend(cur, usage)
+    return out, counts, usage
+
+
+def open_rerun(path, force=False):
+    """Open the output CSV and write its header. Done BEFORE any model call, so a locked or existing file
+    fails before money is spent. Returns (file, writer); the caller closes the file."""
+    path = Path(path)
+    if path.exists() and not force:
+        raise FileExistsError(f"{path} already exists; use --force to overwrite")
+    f = path.open("w", encoding="utf-8-sig", newline="")
+    w = csv.DictWriter(f, fieldnames=RERUN_COLUMNS, restval="")
+    w.writeheader()
+    f.flush()
+    return f, w

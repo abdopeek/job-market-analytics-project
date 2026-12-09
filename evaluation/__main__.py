@@ -5,10 +5,12 @@
     python -m evaluation score  --source cib [--rerun]       # accuracy against the verified gold postings
     python -m evaluation spotcheck [-n 50] [--force]         # random postings to docs/spot_check.csv for hand checking
     python -m evaluation spotcheck-score [--file F]          # accuracy from the filled `correct` column
+    python -m evaluation spotcheck-rerun [--max-spend 0.10]  # current prompt on the marked postings -> docs/spot_check_rerun.csv
 """
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from evaluation import gold, metrics, scoring, spotcheck
 
@@ -41,6 +43,13 @@ def main(argv=None):
     ks = sub.add_parser("spotcheck-score", help="accuracy from the hand-filled spot-check CSV")
     ks.add_argument("--file", default=str(spotcheck.DEFAULT_FILE))
 
+    kr = sub.add_parser("spotcheck-rerun", help="re-extract the marked spot-check postings with the current prompt (costs money, saves nothing)")
+    kr.add_argument("--file", default=str(spotcheck.DEFAULT_FILE))
+    kr.add_argument("--out", default=str(spotcheck.RERUN_FILE))
+    kr.add_argument("--exclude", default=spotcheck.DEFAULT_EXCLUDE, help="comma-separated raw_job_ids to skip")
+    kr.add_argument("--max-spend", type=float, default=0.10)
+    kr.add_argument("--force", action="store_true", help="overwrite --out")
+
     args = ap.parse_args(argv)
     if args.command == "spotcheck-score":
         try:
@@ -56,6 +65,27 @@ def main(argv=None):
         report = metrics.health(conn, args.source)
         print(json.dumps(report, indent=2, default=str, ensure_ascii=False) if args.json
               else metrics.format_health(report))
+        return 0
+
+    if args.command == "spotcheck-rerun":
+        try:                                    # open the output FIRST: a bad path fails before any money is spent
+            out_file, writer = spotcheck.open_rerun(args.out, args.force)
+        except (OSError, FileExistsError) as e:
+            print(e)
+            return 1
+        from transformers.extractor import make_llm
+        import logging
+        logging.basicConfig(level=logging.INFO, format="%(message)s")   # so the spend summary shows
+        exclude = {int(x) for x in args.exclude.split(",") if x.strip()}
+
+        def emit(row):                          # each paid row reaches the disk at once
+            writer.writerow(row)
+            out_file.flush()
+        with out_file:
+            rows, counts, usage = spotcheck.rerun_rows(conn, spotcheck.read_rows(args.file), make_llm(),
+                                                       args.max_spend, exclude, emit)
+        print(f"{len(rows)} posting(s) run: {counts['extracted']} extracted, {counts['needs_review']} needs_review, "
+              f"{counts['error']} error; cost ${usage['cost']:.4f}; wrote {args.out}")
         return 0
 
     if args.command == "spotcheck":

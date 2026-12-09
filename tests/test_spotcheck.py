@@ -128,3 +128,87 @@ def test_file_without_correct_column_is_an_error_and_protected(tmp_path):
     with pytest.raises(ValueError, match="correct"):
         spotcheck.score_file(path)
     assert main(["spotcheck-score", "--file", str(path)]) == 1
+
+
+# ── spotcheck-rerun (fake model, scratch DB, no network) ──
+from test_extractor import GOOD, POSTING          # noqa: E402
+from test_extractor_db import UsageLLM, add_raw    # noqa: E402
+
+
+def marked(*ids):
+    return [{"raw_job_id": str(i), "source": "cib", "title": "T", "correct": "n", "notes": "wrong yoe",
+             "min_yoe": "9", "skills": "Old"} for i in ids]
+
+
+def counts_in_db(conn):
+    cur = conn.cursor()
+    cur.execute("SELECT (SELECT count(*) FROM jobs), (SELECT count(*) FROM extraction_failures), "
+                "(SELECT string_agg(parse_status, ',') FROM raw_jobs), (SELECT count(*) FROM llm_usage)")
+    return cur.fetchone()
+
+
+def test_rerun_rows_excludes_saves_usage_and_writes_nothing_else(committing_db):
+    a, b, c = (add_raw(committing_db, x, fields={"experience_min": 2, "experience_max": 4}) for x in "ABC")
+    rows, counts, usage = spotcheck.rerun_rows(committing_db, marked(a, b, c), UsageLLM(), 1.0, exclude={b})
+    assert [r["raw_job_id"] for r in rows] == [str(a), str(c)] and counts["extracted"] == 2
+    r = rows[0]
+    assert r["new_status"] == "extracted" and r["correct"] == "n" and r["notes"] == "wrong yoe"
+    assert r["old_min_yoe"] == "9" and r["old_skills"] == "Old" and r["site_experience"] == "2-4"
+    assert r["new_skills"] == spotcheck._join(GOOD["skills"]) and r["problems"] == ""
+    # jobs / failures untouched, raw_jobs still 'complete', one usage row per call
+    assert counts_in_db(committing_db) == (0, 0, "complete,complete,complete", 2)
+
+
+def test_rerun_review_and_error_statuses(committing_db):
+    a = add_raw(committing_db, "A")
+    rows, counts, _ = spotcheck.rerun_rows(committing_db, marked(a), UsageLLM("not json"), 1.0)
+    assert rows[0]["new_status"] == "needs_review" and rows[0]["problems"] and "new_skills" not in rows[0]
+    assert counts_in_db(committing_db)[3] == 2          # both attempts were paid for
+    rows, counts, _ = spotcheck.rerun_rows(committing_db, marked(a), UsageLLM(RuntimeError("boom")), 1.0)
+    assert rows[0]["new_status"] == "error" and "boom" in rows[0]["problems"]
+
+
+def test_rerun_stops_after_five_errors_in_a_row(committing_db):
+    ids = [add_raw(committing_db, x) for x in "ABCDEFG"]
+    rows, counts, _ = spotcheck.rerun_rows(committing_db, marked(*ids), UsageLLM(RuntimeError("x")), 1.0)
+    assert counts["error"] == 5
+
+
+def test_rerun_spend_cap_stops_early(committing_db):
+    ids = [add_raw(committing_db, x) for x in "ABC"]
+    rows, counts, usage = spotcheck.rerun_rows(committing_db, marked(*ids), UsageLLM(), 1e-9)
+    assert len(rows) == 1 and usage["calls"] == 1       # first posting runs, cap then stops the rest
+
+
+def test_open_rerun_columns_and_no_overwrite(tmp_path):
+    path = tmp_path / "r.csv"
+    f, w = spotcheck.open_rerun(path)
+    w.writerow({"raw_job_id": "1", "new_status": "extracted"})
+    f.close()
+    assert path.read_bytes().startswith(b"\xef\xbb\xbf")
+    assert next(csv.reader(path.open(encoding="utf-8-sig"))) == spotcheck.RERUN_COLUMNS
+    with pytest.raises(FileExistsError):
+        spotcheck.open_rerun(path)
+    spotcheck.open_rerun(path, force=True)[0].close()
+    assert main(["spotcheck-rerun", "--out", str(path)]) == 1     # refuses before any model call
+
+
+def test_ctrl_c_propagates_keeps_paid_usage_and_finished_rows(committing_db):
+    class Interrupting(UsageLLM):
+        n = 0
+
+        def __call__(self, system, user):
+            self.n += 1
+            if self.n == 2:               # 2nd call: the call was started (and paid), then Ctrl-C
+                self.usages.append({"prompt": 1000, "hit": 0, "miss": 1000, "completion": 0})
+                raise KeyboardInterrupt
+            return super().__call__(system, user)
+
+    a, b = add_raw(committing_db, "A"), add_raw(committing_db, "B")
+    emitted = []
+    with pytest.raises(KeyboardInterrupt):
+        spotcheck.rerun_rows(committing_db, marked(a, b), Interrupting(), 1.0, emit=emitted.append)
+    assert [r["raw_job_id"] for r in emitted] == [str(a)]       # finished row was handed out before the interrupt
+    cur = committing_db.cursor()
+    cur.execute("SELECT raw_job_id FROM llm_usage")
+    assert [r[0] for r in cur.fetchall()] == [a, b]             # both calls were paid, both saved
