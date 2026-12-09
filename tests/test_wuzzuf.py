@@ -7,7 +7,7 @@ import pytest
 from data_collectors.base import COMPLETE, FAILED, PARTIAL
 from data_collectors.http import HttpError
 from data_collectors.registry import get_collector
-from data_collectors.wuzzuf import (ROLES_KEY, WuzzufCollector, find_job_posting, find_work_roles, html_to_text,
+from data_collectors.wuzzuf import (FIELDS_KEY, ROLES_KEY, WuzzufCollector, find_fields, find_job_posting, find_work_roles, html_to_text,
                                     parse_description, parse_location, posting_id)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "wuzzuf"
@@ -198,3 +198,45 @@ def test_a_cache_file_from_before_categories_is_fetched_once_more(tmp_path):
     assert list(c.collect(limit=1))[0].category == "Engineering - Other"
     list(c.collect(limit=1))
     assert http.requested.count(ENGINEER_URL) == 1    # refreshed once, then served from the cache
+
+
+# ── job-details box (source_fields) ──
+def test_fields_come_from_this_posting_not_the_first_one_in_the_page():
+    # the fixture lists a "similar job" (2-5 years) BEFORE the main one
+    fields = find_fields(fixture("ai_engineer.html"), "pcajnbfwstm2")
+    assert (fields["experience_min"], fields["experience_max"], fields["education"]) == (2, 7, "Not Specified")
+    assert fields["keywords"][:2] == ["AI", "Computer Science"]
+
+
+def test_saudi_page_fields_and_open_ended_experience():
+    fields = find_fields(fixture("saudi_fullstack.html"), "6lmj1skqv1yz")
+    assert (fields["experience_min"], fields["experience_max"], fields["education"]) == (4, None, "Bachelor's Degree")
+    assert posting_id("https://wuzzuf.net/saudi/jobs/p/6lmj1skqv1yz-senior-full-stack") == "6lmj1skqv1yz"
+
+
+def test_page_without_the_box_gives_none():
+    assert find_fields("<html>no store</html>", "abc") is None
+    page = '<script>Wuzzuf.initialStoreState = {"entities":{"job":{"collection":{"a":{"attributes":{"uri":"jobs/p/abc-x"}}}}}};</script>'
+    assert find_fields(page, "abc") == {"experience_min": None, "experience_max": None, "education": None, "keywords": []}
+
+
+def test_build_job_sets_source_fields_and_old_cache_without_the_key_is_used_as_is(tmp_path):
+    http = FakeHttp({"pcajnbfwstm2": fixture("ai_engineer.html")})
+    c = collector(tmp_path, http)
+    url = f"{BASE}/jobs/p/pcajnbfwstm2-ai-engineer"
+    raw = c.fetch_posting("pcajnbfwstm2", url)
+    built = c.build_job("pcajnbfwstm2", url, raw)
+    assert built.source_fields["experience_min"] == 2 and built.source_fields["keywords"][0] == "AI"
+    # a cache file saved with roles but without the box is served without a new request
+    old = json.loads(raw)
+    del old[FIELDS_KEY]
+    (tmp_path / "pcajnbfwstm2.json").write_text(json.dumps(old), encoding="utf-8")
+    n = len(http.requested)
+    assert c.build_job("pcajnbfwstm2", url, c.fetch_posting("pcajnbfwstm2", url)).source_fields is None
+    assert len(http.requested) == n
+
+
+def test_all_empty_box_is_stored_as_none_so_it_never_overwrites_a_good_one():
+    raw = json.dumps({"title": "x", "description": "<p>d</p>",
+                      "wuzzufFields": {"experience_min": None, "experience_max": None, "education": None, "keywords": []}})
+    assert WuzzufCollector(http=object()).build_job("abc", "https://wuzzuf.net/jobs/p/abc-x", raw).source_fields is None

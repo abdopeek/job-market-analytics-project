@@ -31,6 +31,7 @@ SITE = "https://forasna.com"
 USER_AGENT = "job-market-student-project/0.1 (educational research; polite crawler, 1.5s delay)"
 DELAY = 1.5          # seconds between requests (one at a time); the brief allows 1-3 s
 CATEGORY_KEY = "forasnaCategory"   # our own key, added to the stored JSON-LD
+FIELDS_KEY = "forasnaFields"       # same idea: the "متطلبات الوظيفة" box (experience, education)
 ID_RX = re.compile(r"/job/p/[^?#]*?-(\d+)(?:[?#]|$)")
 SITEMAP_RX = re.compile(r"<loc>\s*([^<\s]*/sitemap\d+\.xml)\s*</loc>")   # not the /careers/ sitemap index
 URL_RX = re.compile(r"<loc>\s*([^<\s]*/job/p/[^<\s]+)\s*</loc>")
@@ -70,6 +71,22 @@ def find_category(html):
             if len(items) >= 3 and isinstance(items[1], dict):
                 return (items[1].get("name") or "").strip() or None
     return None
+
+
+def find_fields(html):
+    """{"experience": "3-10 سنوات خبرة", "education": "مؤهل عالي (...)"} as shown on the page; a missing item is None.
+
+    The box is a list of <li><p><span>label</span></p><p class="item-info">value</p></li>.
+    """
+    wanted = {"سنين الخبرة": "experience", "المؤهل المطلوب": "education"}
+    fields = {"experience": None, "education": None}
+    for li in BeautifulSoup(html or "", "html.parser").find_all("li"):
+        label, info = li.find("span"), li.find("p", class_="item-info")
+        if label and info and label.get_text(strip=True) in wanted:
+            text = re.sub(r"\s+", " ", info.get_text().replace("\u200e", "").replace("\u200f", "")).strip()
+            text = re.sub(r"\s+\)", ")", re.sub(r"\(\s+", "(", text))      # "( كلية )" -> "(كلية)"
+            fields[wanted[label.get_text(strip=True)]] = text or None
+    return fields
 
 
 def parse_description(raw):
@@ -154,6 +171,7 @@ class ForasnaCollector:
         if posting is None:          # an expired posting is still served, but without the JobPosting block
             return None
         posting[CATEGORY_KEY] = find_category(resp.text)
+        posting[FIELDS_KEY] = find_fields(resp.text)
         raw = json.dumps(posting, ensure_ascii=False)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         cached.write_text(raw, encoding="utf-8")
@@ -186,6 +204,7 @@ class ForasnaCollector:
             description_raw=raw, description=description, parse_status=status,
             date_posted=(posting.get("datePosted") or "")[:10] or None,    # 'YYYY-MM-DD'
             category=posting.get(CATEGORY_KEY) or None,
+            source_fields=posting.get(FIELDS_KEY) if any((posting.get(FIELDS_KEY) or {}).values()) else None,
         )
 
     def collect(self, limit: Optional[int] = None) -> Iterator[RawJob]:

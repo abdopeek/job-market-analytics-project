@@ -94,3 +94,6 @@ ALTER TABLE raw_jobs
   ADD COLUMN IF NOT EXISTS cross_source_dup_of INTEGER;  -- id of the earliest-seen matching row from ANOTHER source; NULL = original
 
 CREATE INDEX IF NOT EXISTS raw_jobs_dedup_key_idx ON raw_jobs (dedup_key);
+
+-- the site's job-details box (years of experience, education, ...) as scraped; keys differ per source, NULL = not collected
+ALTER TABLE raw_jobs ADD COLUMN IF NOT EXISTS source_fields JSONB;

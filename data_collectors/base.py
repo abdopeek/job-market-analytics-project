@@ -22,6 +22,7 @@ class RawJob:
     date_posted: Optional[str] = None
     extract_status: Optional[str] = None
     category: Optional[str] = None      # the source's own category tag(s), '; '-separated, if it has any
+    source_fields: Optional[dict] = None  # the site's job-details box (experience, education, ...), source-specific keys
 
     def to_dict(self):
         return asdict(self)

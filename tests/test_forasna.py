@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from data_collectors.base import COMPLETE, FAILED, PARTIAL
-from data_collectors.forasna import (CATEGORY_KEY, ForasnaCollector, find_category, find_job_posting,
+from data_collectors.forasna import (CATEGORY_KEY, FIELDS_KEY, ForasnaCollector, find_category, find_fields, find_job_posting,
                                      parse_description, parse_location, posting_id)
 from data_collectors.http import HttpError
 from data_collectors.registry import get_collector
@@ -185,3 +185,26 @@ def test_rerunning_the_same_collection_adds_no_duplicates(db, tmp_path):
     cur = db.cursor()
     cur.execute("SELECT count(*) FROM raw_jobs WHERE source = 'forasna'")
     assert cur.fetchone()[0] == 3
+
+
+# ── job-details box (source_fields) ──
+def test_fields_are_the_raw_page_text():
+    full = find_fields(fixture("graphic_designer.html"))
+    assert full["experience"] == "3-10 سنوات خبرة"                     # the invisible left-to-right mark is dropped
+    assert full["education"].startswith("مؤهل عالي (كلية الفنون التطبيقية")
+    assert find_fields(fixture("lab_technician.html")) == {"experience": None, "education": "ثانوية فنية نظام ٣ سنوات (متوسط)"}
+
+
+def test_page_without_the_box_gives_none_values_and_no_source_fields():
+    assert find_fields("<html>nothing</html>") == {"experience": None, "education": None}
+    raw = json.dumps({"@type": "JobPosting", "description": "x", FIELDS_KEY: {"experience": None, "education": None}})
+    assert new_collector().build_job("1", "u", raw).source_fields is None
+
+
+def test_build_job_sets_source_fields_from_the_stored_json(tmp_path):
+    http = FakeHttp({"448589": fixture("graphic_designer.html")})
+    c = new_collector(http, tmp_path)
+    raw = c.fetch_posting("448589", f"{BASE}/job/p/x-448589")
+    assert json.loads(raw)[FIELDS_KEY]["experience"] == "3-10 سنوات خبرة"
+    assert c.build_job("448589", "u", raw).source_fields["experience"] == "3-10 سنوات خبرة"
+    assert new_collector().build_job("448589", "u", stored("it_programmer.html")).source_fields is None   # old cache format

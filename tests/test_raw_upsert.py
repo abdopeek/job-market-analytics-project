@@ -111,3 +111,22 @@ def test_category_is_stored_and_learned_by_rows_collected_before_categories(db):
     cur = db.cursor()
     cur.execute("SELECT category FROM raw_jobs WHERE source = 'wuzzuf' AND external_id = 'x1'")
     assert cur.fetchone()[0] == "IT/Software Development"
+
+
+# ── source_fields (the site's job-details box) ──
+def fields_of(db, external_id="J1"):
+    cur = db.cursor()
+    cur.execute("SELECT source_fields FROM raw_jobs WHERE source = 't' AND external_id = %s", (external_id,))
+    return cur.fetchone()[0]
+
+
+def test_source_fields_are_stored_and_a_fetch_without_them_keeps_the_old_ones(db):
+    box = {"experience_min": 2, "experience_max": None, "keywords": ["SQL"]}
+    upsert_raw_jobs(db, [job(source_fields=box)])
+    assert fields_of(db) == box
+    upsert_raw_jobs(db, [job()])                                          # same text, no box: TOUCH path
+    assert fields_of(db) == box
+    upsert_raw_jobs(db, [job(description="edited text", source_fields=None)])   # edited text, no box: CHANGE path
+    assert fields_of(db) == box
+    upsert_raw_jobs(db, [job(description="edited text", source_fields={"experience_min": 5})])
+    assert fields_of(db) == {"experience_min": 5}                         # a new box does replace it

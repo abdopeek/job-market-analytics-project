@@ -31,6 +31,7 @@ SITE = "https://wuzzuf.net"
 USER_AGENT = "job-market-student-project/0.1 (educational research; polite crawler, 1s delay)"
 DELAY = 1.0          # seconds between requests (one at a time); the brief allows 1-3 s
 ROLES_KEY = "wuzzufWorkRoles"   # our own key, added to the stored JSON-LD
+FIELDS_KEY = "wuzzufFields"     # same idea: the job-details box (experience, education, keywords)
 STATE_RX = re.compile(r"Wuzzuf\.initialStoreState\s*=\s*")
 ID_RX = re.compile(r"/jobs/p/([a-z0-9]+)(?:-|$)")
 SITEMAP_RX = re.compile(r"<loc>\s*([^<\s]*/sitemap-job-\d+\.xml)\s*</loc>")
@@ -57,25 +58,44 @@ def find_job_posting(html):
     return None
 
 
-def find_work_roles(html, job_id):
-    """The posting's Wuzzuf categories, e.g. ['IT/Software Development']; [] if the page has none.
+def find_attributes(html, job_id):
+    """The page store's entry (its "attributes" dict) for this posting, or None.
 
-    The page's store also holds ~20 "similar jobs" with their own categories, so we pick the entry
-    whose uri carries this posting's id.
+    The store also holds ~20 "similar jobs", so we pick the entry whose uri carries this posting's id.
     """
     m = STATE_RX.search(html or "")
     if not m:
-        return []
+        return None
     try:
         state, _ = json.JSONDecoder().raw_decode(html, m.end())
         jobs = state["entities"]["job"]["collection"].values()
     except (ValueError, KeyError, TypeError, AttributeError):
-        return []
+        return None
     for job in jobs:
         attributes = (job or {}).get("attributes") or {}
         if posting_id("/" + (attributes.get("uri") or "")) == job_id:
-            return [r["name"] for r in attributes.get("workRoles") or [] if r.get("name")]
-    return []
+            return attributes
+    return None
+
+
+def find_work_roles(html, job_id):
+    """The posting's Wuzzuf categories, e.g. ['IT/Software Development']; [] if the page has none."""
+    attributes = find_attributes(html, job_id) or {}
+    return [r["name"] for r in attributes.get("workRoles") or [] if r.get("name")]
+
+
+def find_fields(html, job_id):
+    """The job-details box: {"experience_min", "experience_max", "education", "keywords"}; None if the page has no store entry."""
+    attributes = find_attributes(html, job_id)
+    if attributes is None:
+        return None
+    years = attributes.get("workExperienceYears") or {}
+    return {
+        "experience_min": years.get("min"),
+        "experience_max": years.get("max"),
+        "education": ((attributes.get("candidatePreferences") or {}).get("educationLevel") or {}).get("name"),
+        "keywords": [k["name"] for k in attributes.get("keywords") or [] if k.get("name")],
+    }
 
 
 def html_to_text(html):
@@ -162,7 +182,7 @@ class WuzzufCollector:
         if cached.exists():
             raw = cached.read_text(encoding="utf-8")
             if ROLES_KEY in json.loads(raw):      # files saved before categories were collected are fetched once more
-                return raw
+                return raw      # (files without FIELDS_KEY are used as they are; data_collectors.backfill_fields fills those)
         resp = self.http.request("GET", url)
         # A closed posting redirects to some other job; never save that under this id.
         if posting_id(resp.url) != job_id:
@@ -172,6 +192,7 @@ class WuzzufCollector:
         if posting is None:
             return None
         posting[ROLES_KEY] = find_work_roles(resp.text, job_id)
+        posting[FIELDS_KEY] = find_fields(resp.text, job_id)
         raw = json.dumps(posting, ensure_ascii=False)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         cached.write_text(raw, encoding="utf-8")
@@ -204,6 +225,8 @@ class WuzzufCollector:
             description_raw=raw, description=description, parse_status=status,
             date_posted=(posting.get("datePosted") or "")[:10] or None,    # 'YYYY-MM-DD'
             category="; ".join(posting.get(ROLES_KEY) or []) or None,
+            # an all-empty box is None, so COALESCE in db.py keeps a good stored box
+            source_fields=posting.get(FIELDS_KEY) if any((posting.get(FIELDS_KEY) or {}).values()) else None,
         )
 
     def collect(self, limit: Optional[int] = None) -> Iterator[RawJob]:

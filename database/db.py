@@ -1,6 +1,8 @@
 import logging
 from collections import Counter, defaultdict
 
+from psycopg2.extras import Json
+
 from data_collectors.base import COMPLETE, FAILED, PARTIAL
 from database.hashing import content_hash
 
@@ -10,10 +12,10 @@ INSERTED, UNCHANGED, CHANGED = "inserted", "unchanged", "changed"
 
 INSERT_SQL = (
     "INSERT INTO raw_jobs (source, external_id, title, company, location, description_raw, description, "
-    "url, parse_status, extract_status, date_posted, content_hash, category) "
+    "url, parse_status, extract_status, date_posted, content_hash, category, source_fields) "
     "VALUES (%(source)s, %(external_id)s, %(title)s, %(company)s, %(location)s, %(description_raw)s, "
     "%(description)s, %(url)s, %(parse_status)s, %(extract_status)s, %(date_posted)s, %(content_hash)s, "
-    "%(category)s) "
+    "%(category)s, %(source_fields)s) "
     "ON CONFLICT (source, external_id) DO NOTHING"
 )
 
@@ -21,7 +23,8 @@ INSERT_SQL = (
 CHANGE_SQL = (
     "UPDATE raw_jobs SET title = %(title)s, company = %(company)s, location = %(location)s, url = %(url)s, "
     "description_raw = %(description_raw)s, description = %(description)s, content_hash = %(content_hash)s, "
-    "category = COALESCE(%(category)s, category), parse_status = %(parse_status)s, last_seen_at = now() "
+    "category = COALESCE(%(category)s, category), source_fields = COALESCE(%(source_fields)s, source_fields), "
+    "parse_status = %(parse_status)s, last_seen_at = now() "
     "WHERE id = %(id)s"
 )
 
@@ -29,7 +32,8 @@ CHANGE_SQL = (
 # had none, so rows collected before categories existed get them on the next collect).
 TOUCH_SQL = (
     "UPDATE raw_jobs SET last_seen_at = now(), content_hash = COALESCE(content_hash, %(content_hash)s), "
-    "category = COALESCE(%(category)s, category) WHERE id = %(id)s"
+    "category = COALESCE(%(category)s, category), source_fields = COALESCE(%(source_fields)s, source_fields) "
+    "WHERE id = %(id)s"
 )
 
 
@@ -69,6 +73,8 @@ def upsert_raw_jobs(conn, jobs):
         d = _as_dict(job)
         d["content_hash"] = content_hash(d.get("description"))
         d.setdefault("category", None)                 # plain dicts (and older callers) may not have it
+        # jsonb needs the dict wrapped; None stays NULL, so COALESCE keeps a stored box when a fetch had none
+        d["source_fields"] = Json(d["source_fields"]) if d.get("source_fields") is not None else None
         batch[(d["source"], d["external_id"])] = d
 
     cur = conn.cursor()
@@ -91,7 +97,8 @@ def upsert_raw_jobs(conn, jobs):
         elif action == CHANGED:
             cur.execute(CHANGE_SQL, {**d, "id": found[0], "parse_status": COMPLETE})
         else:
-            cur.execute(TOUCH_SQL, {"id": found[0], "content_hash": d["content_hash"], "category": d["category"]})
+            cur.execute(TOUCH_SQL, {"id": found[0], "content_hash": d["content_hash"], "category": d["category"],
+                                    "source_fields": d["source_fields"]})
         counts[action] += 1
     cur.close()
     log.info("raw_jobs upsert: %s", dict(counts))
