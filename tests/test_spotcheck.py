@@ -139,6 +139,24 @@ def test_score_counts_and_ignores_blanks(tmp_path, capsys):
     assert "all" in capsys.readouterr().out
 
 
+def test_tick_and_x_marks_and_fresh_overlap_split(tmp_path, capsys):
+    def write(name, marks):          # marks: [(raw_job_id, mark)]
+        p = tmp_path / name
+        with p.open("w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=spotcheck.COLUMNS)
+            w.writeheader()
+            w.writerows({"raw_job_id": i, "source": "cib", "language": "en", "correct": m} for i, m in marks)
+        return p
+    new = write("new.csv", [("1", "✓"), ("2", "x"), ("3", "✔"), ("4", "✗")])
+    old = write("old.csv", [("1", "y"), ("2", "n")])
+    s, unknown = spotcheck.score_file(new)
+    assert unknown == 0 and s["all"] == (2, 4) and "fresh" not in s
+    s, _ = spotcheck.score_file(new, spotcheck.previous_ids([old]))
+    assert s["fresh"] == (1, 2) and s["overlap"] == (1, 2)
+    assert main(["spotcheck-score", "--file", str(new), "--previous", str(old)]) == 0
+    assert "overlap" in capsys.readouterr().out
+
+
 def test_semicolon_file_is_protected_and_scored(tmp_path):
     path = tmp_path / "s.csv"
     path.write_text("source;language;correct\ncib;ar;y\ncib;en;n\n", encoding="utf-8")

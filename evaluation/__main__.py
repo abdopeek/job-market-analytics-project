@@ -4,7 +4,7 @@
     python -m evaluation sample --source cib [-n 20]         # add postings to the gold set for you to verify
     python -m evaluation score  --source cib [--rerun]       # accuracy against the verified gold postings
     python -m evaluation spotcheck [-n 50] [--force]         # random postings to docs/spot_check.csv for hand checking
-    python -m evaluation spotcheck-score [--file F]          # accuracy from the filled `correct` column
+    python -m evaluation spotcheck-score [--file F] [--previous A.csv,B.csv]  # accuracy from the filled `correct` column
     python -m evaluation spotcheck-rerun [--max-spend 0.10]  # current prompt on the marked postings -> docs/spot_check_rerun.csv
 """
 import argparse
@@ -43,6 +43,7 @@ def main(argv=None):
 
     ks = sub.add_parser("spotcheck-score", help="accuracy from the hand-filled spot-check CSV")
     ks.add_argument("--file", default=str(spotcheck.DEFAULT_FILE))
+    ks.add_argument("--previous", default="", help="comma-separated earlier spot-check CSVs: also score fresh vs overlap rows")
 
     kr = sub.add_parser("spotcheck-rerun", help="re-extract the marked spot-check postings with the current prompt (costs money, saves nothing)")
     kr.add_argument("--file", default=str(spotcheck.DEFAULT_FILE))
@@ -54,7 +55,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.command == "spotcheck-score":
         try:
-            print(spotcheck.format_score(spotcheck.score_file(args.file)))
+            paths = [p.strip() for p in args.previous.split(",") if p.strip()]
+            prev = spotcheck.previous_ids(paths) if paths else None
+            print(spotcheck.format_score(spotcheck.score_file(args.file, prev)))
         except (OSError, ValueError) as e:
             print(e)
             return 1

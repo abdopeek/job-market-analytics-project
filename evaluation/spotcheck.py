@@ -17,7 +17,7 @@ COLUMNS = ["raw_job_id", "source", "language", "url", "title", "company", "locat
            "education_level", "certifications", "skills", "site_experience", "site_education", "site_keywords",
            "raw_excerpt", "correct", "notes"]
 EXCERPT_CHARS = 1500
-YES, NO = {"y", "yes", "1"}, {"n", "no", "0"}
+YES, NO = {"y", "yes", "1", "✓", "✔"}, {"n", "no", "0", "x", "✗", "✘"}
 _ARABIC = re.compile(r"[\u0600-\u06FF]")
 _LETTER = re.compile(r"[^\W\d_]")
 
@@ -181,9 +181,16 @@ def write_csv(rows, path, force=False):
         w.writerows(rows)
 
 
-def score_file(path):
+def previous_ids(paths):
+    """raw_job_ids (as text) found in earlier spot-check CSVs."""
+    ids = {(r.get("raw_job_id") or "").strip() for p in paths for r in read_rows(p)}
+    return ids - {""}                       # a blank id must not match blank ids in the new file
+
+
+def score_file(path, previous_ids=None):
     """({group: (right, counted)} for 'all', each source and each source/language, unrecognised marks).
-    Blank `correct` cells are ignored; other unrecognised values are only counted."""
+    Blank `correct` cells are ignored; other unrecognised values are only counted.
+    previous_ids (a set of raw_job_id text) adds 'fresh' (not in it) and 'overlap' (in it) groups."""
     counts = defaultdict(lambda: [0, 0])
     unknown = 0
     for r in read_rows(path):
@@ -193,7 +200,10 @@ def score_file(path):
         if mark not in YES | NO:
             unknown += 1
             continue
-        for key in ("all", r["source"], f"{r['source']}/{r['language']}"):
+        keys = ["all", r["source"], f"{r['source']}/{r['language']}"]
+        if previous_ids is not None:
+            keys.append("overlap" if (r.get("raw_job_id") or "").strip() in previous_ids else "fresh")
+        for key in keys:
             counts[key][0] += mark in YES
             counts[key][1] += 1
     return {k: tuple(v) for k, v in counts.items()}, unknown
@@ -204,9 +214,9 @@ def format_score(result):
     lines = [f"{k:<14} {r}/{c} = {r / c:.0%}"
              for k, (r, c) in sorted(scores.items(), key=lambda kv: (kv[0] != "all", kv[0]))]
     if not lines:
-        lines = ["no rows with a filled `correct` value yet (use y/n)"]
+        lines = ["no rows with a filled `correct` value yet (use y/n; tick or x marks also work)"]
     if unknown:
-        lines.append(f"{unknown} row(s) had a mark I did not recognise (use y/n/yes/no/1/0) and were ignored")
+        lines.append(f"{unknown} row(s) had a mark I did not recognise (use y/n/yes/no/1/0; tick or x marks also work) and were ignored")
     return "\n".join(lines)
 
 
