@@ -46,7 +46,7 @@ RULES = """Rules:
 - "Fresh graduates or 1-2 years" means min_yoe 0, max_yoe 2. "1:4 years" means min 1, max 4. "5+ years" or "at least 5" means min 5, max null. "up to 3 years" means min 0, max 3. A single "3 years" means min 3, max null.
 - education_level is the LOWEST level the posting accepts ("diploma or bachelor" means diploma). Arabic: "مؤهل عالي" = bachelor, "دبلوم" / "مؤهل متوسط" / "فوق المتوسط" = diploma.
 - certifications: only certifications the candidate must have or that are preferred, "a plus" or "nice to have" (for example ISTQB, A+, Network+, MCSA, CCNA, PMP, UiPath certification). Not certifications the employer provides or gives after hiring or training. Copy the name as written in the posting, and list each certification once (not both "ISTQB" and "ISTQB Certification").
-- skills: a skill is a named tool, technology, language, framework, method or certifiable ability the candidate needs ("Python", "Power BI", "Selenium", "Agile", "English", "Excel", "Accounting"). Write short names as written in the posting, never sentences or section headings. Include skills mentioned anywhere: inside experience sentences, responsibilities and requirements. Each skill once.
+- skills: a skill is a named tool, technology, language, framework, method or certifiable ability the candidate needs ("Python", "Power BI", "Selenium", "Agile", "English", "Excel", "Accounting"). Write short names as written in the posting, never sentences or section headings. Include skills the candidate is asked to have or use, wherever they are mentioned: inside experience sentences, responsibilities and requirements. Each skill once.
 - NOT skills: job titles, people or audiences ("Marketing Manager", "manual testers", "B2B customers", "resellers"), department names, industries ("Home Appliances"), generic field words (Development, Design, Engineering, Management, Product, Planning, Sales, Business), single nouns cut out of a sentence ("files", "databases", "relational", "network issues", "implementation", "timelines", "bugs"), task descriptions ("follow up with the customer"), and technologies only mentioned as context that the candidate does not need ("coordinate with ABAP developers" does not make ABAP a skill). Example: "Development", "Marketing Manager", "files" -> not skills.
 - Keyword tags in the job details: use a tag only if it is a skill under the definition above AND the posting text itself asks for it. Never copy tags blindly; a tag the posting never mentions is wrong.
 - Never output a bare fragment of a longer name: "Firebase Auth/Functions/Storage" must not become "Auth", "Functions", "Storage". If the full name of each part does not appear in the text, keep the phrase as written. Every skill must appear word for word in the posting or the job details: when splitting a combined phrase would create a name that appears in neither ("Azure Monitor/Sentinel" would give "Azure Sentinel"; "manual, functional and regression testing" would give "manual testing"), keep the phrase as written instead.
@@ -60,6 +60,8 @@ CIB_TEMPLATE = """You read one job posting from the Egyptian bank CIB (English) 
 
 """ + RULES + """
 Example input:
+Job title: Branch Operations Officer
+
 Job Purpose: manage the branch cash operations.
 Qualifications: Bachelor's or Diploma in commerce, 3-5 years in banking. CFA is preferred. Good command of English and Arabic. Advanced Excel.
 
@@ -72,6 +74,8 @@ WUZZUF_TEMPLATE = """You read one job posting from the Egyptian job board Wuzzuf
 
 """ + RULES + """
 Example input:
+Job title: QA Engineer
+
 We need a QA engineer. 2 years of experience with Selenium and Postman. ISTQB certification is a plus.
 
 Job details from the site:
@@ -88,6 +92,8 @@ FORASNA_TEMPLATE = """You read one job posting from the Egyptian job board Foras
 
 """ + RULES + """
 Example input:
+Job title: محاسب
+
 مطلوب محاسب. خبرة لا تقل عن 3 سنوات. اجادة Excel. يفضل شهادة CMA.
 
 Job details from the site:

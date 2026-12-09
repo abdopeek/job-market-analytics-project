@@ -78,12 +78,12 @@ def predict_stored(conn, source, external_ids):
 def predict_rerun(records, source, call):
     """Run the CURRENT prompt on the gold postings without touching the database, so a prompt change can
     be measured before it replaces any stored data. Costs one model call per posting.
-    (Gold records don't keep the site's job-details box, so the model sees the posting text only.)"""
+    (Gold records don't keep the site's job-details box, so the model sees the posting text and the title only.)"""
     from transformers.extractor import DONE_STATUS, process
 
     out = {}
     for rec in records:
-        parsed, status, _ = process(rec["posting"], source, call)
+        parsed, status, _ = process(rec["posting"], source, call, title=rec.get("title"))
         if status == DONE_STATUS:
             out[rec["external_id"]] = _record_from_job(
                 parsed["skills"], parsed["certifications"], parsed["min_yoe"], parsed["max_yoe"],

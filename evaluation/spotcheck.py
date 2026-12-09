@@ -239,10 +239,10 @@ def rerun_rows(conn, marked, call, max_spend, exclude=(), emit=None):
                 break
             found = None
             try:
-                cur.execute("SELECT source, description, source_fields FROM raw_jobs WHERE id = %s", (raw_id,))
+                cur.execute("SELECT source, description, source_fields, title FROM raw_jobs WHERE id = %s", (raw_id,))
                 found = cur.fetchone()
                 if found:
-                    parsed, status, problems = process(found[1], found[0], call, found[2])
+                    parsed, status, problems = process(found[1], found[0], call, found[2], found[3])
                 else:
                     parsed, status, problems = None, "error", ["raw_jobs row not found"]
                 posting_usage = save_usage(cur, call, raw_id, m["source"])

@@ -29,6 +29,16 @@ def test_details_block_is_built_from_source_fields_and_omitted_when_empty():
     assert ex.details_text(None) == "" and ex.details_text({"education": None}) == ""
     assert ex.build_user("posting", "") == "posting"
     assert ex.build_user("posting", "education: x") == "posting\n\nJob details from the site:\neducation: x"
+    assert ex.build_user("posting", "education: x", "Sr. Admin") == (
+        "Job title: Sr. Admin\n\nposting\n\nJob details from the site:\neducation: x")
+    assert ex.build_user("posting", "", "  ") == "posting"          # blank title: no title line
+
+
+def test_title_is_sent_first_but_is_not_evidence_for_a_skill():
+    call = scripted({**GOOD, "skills": ["Kubernetes"]})              # appears only in the title
+    _, status, problems = ex.process(POSTING, "cib", call, title="Kubernetes Engineer")
+    assert call.calls[0].startswith("Job title: Kubernetes Engineer\n\nJob Purpose:")
+    assert status == ex.REVIEW_STATUS and "skills not found" in problems[0]
 
 
 # ── parse_json ──

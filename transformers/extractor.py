@@ -106,8 +106,10 @@ def details_text(source_fields):
     return "\n".join(lines)
 
 
-def build_user(posting, details):
-    return posting + ("\n\nJob details from the site:\n" + details if details else "")
+def build_user(posting, details, title=None):
+    """The user message: optional 'Job title:' line, the posting, then the site's job-details block."""
+    head = f"Job title: {title.strip()}\n\n" if title and title.strip() else ""
+    return head + posting + ("\n\nJob details from the site:\n" + details if details else "")
 
 
 def squash(text):
@@ -169,7 +171,7 @@ def validate(out, source_text):
     return parsed, problems
 
 
-def process(raw, source, call, source_fields=None):
+def process(raw, source, call, source_fields=None, title=None):
     """Label one posting. Returns (parsed, status, problems). Never touches the database."""
     posting = clean_posting(raw)
     if len(posting) < MIN_POSTING_CHARS:
@@ -177,7 +179,9 @@ def process(raw, source, call, source_fields=None):
 
     system = build_system(source)
     details = details_text(source_fields)
-    user = build_user(posting, details)
+    user = build_user(posting, details, title)
+    # The title is deliberately NOT part of source_text: it is only a hint for picking a level, so a skill
+    # that appears only in the title is not evidence.
     source_text = posting + "\n" + details         # what a skill/certification may be quoted from
     parsed, problems = None, []
     for _ in range(ATTEMPTS):
@@ -308,17 +312,17 @@ def backfill_job_hashes(cur):
                 f"WHERE r.{RAW_ID} = j.raw_job_id AND j.content_hash IS NULL AND r.content_hash IS NOT NULL")
 
 
-def find_reusable(cur, content_hash, job_id, source, prompt_version, source_fields=None):
+def find_reusable(cur, content_hash, job_id, source, prompt_version, source_fields=None, title=None):
     """An original (not itself a reuse) extraction of the same text from the same source, made with the
-    given prompt version and the same job-details box (the model sees both). None when there isn't one, so a
+    given prompt version, the same job-details box and the same raw title (the model sees all three). None when there isn't one, so a
     version bump re-extracts."""
     cur.execute(
         f"SELECT j.raw_job_id, {', '.join('j.' + c for c in EXTRACTED_COLS)} FROM {FINAL_TABLE} j "
         f"JOIN {RAW_TABLE} r ON r.{RAW_ID} = j.raw_job_id "
         "WHERE j.content_hash = %s AND j.source = %s AND j.prompt_version = %s "
-        "AND r.source_fields IS NOT DISTINCT FROM %s::jsonb "
+        "AND r.source_fields IS NOT DISTINCT FROM %s::jsonb AND r.title IS NOT DISTINCT FROM %s "
         "AND j.duplicate_of IS NULL AND j.raw_job_id <> %s ORDER BY j.raw_job_id LIMIT 1",
-        (content_hash, source, prompt_version, Json(source_fields) if source_fields else None, job_id))
+        (content_hash, source, prompt_version, Json(source_fields) if source_fields else None, title, job_id))
     row = cur.fetchone()
     return dict(zip(["raw_job_id", *EXTRACTED_COLS], row)) if row else None
 
@@ -461,19 +465,19 @@ def save_unsaved_usage(conn, cur, call, job_id, source):
         return Counter()
 
 
-def extract_one(cur, job_id, desc, content_hash, copied, call, source_fields=None):
+def extract_one(cur, job_id, desc, content_hash, copied, call, source_fields=None, raw_title=None):
     """Label one claimed posting and write the outcome. Returns (status, detail); the caller commits.
     status: reused | extracted | needs_review | error (an error releases the claim so a later run retries)."""
     source = copied["source"]
     version = get_prompt(source).version
-    reusable = find_reusable(cur, content_hash, job_id, source, version, source_fields) if content_hash else None
+    reusable = find_reusable(cur, content_hash, job_id, source, version, source_fields, raw_title) if content_hash else None
     if reusable:
         save_reused(cur, job_id, copied, reusable, version, content_hash)
         clear_failure(cur, job_id)
         set_raw_status(cur, job_id, DONE_STATUS)
         return "reused", reusable["raw_job_id"]
 
-    parsed, status, problems = process(desc, source, call, source_fields)
+    parsed, status, problems = process(desc, source, call, source_fields, raw_title)
     if status == "error":
         release_claim(cur, job_id)
         return "error", problems[0]
@@ -526,10 +530,11 @@ def run(limit=None, source=None, conn=None, call=None, max_spend=RUN_SPEND_CAP):
             job_id, desc, content_hash, source_fields, *copied_values = row
             seen.add(job_id)
             copied = dict(zip(RAW_COPY.values(), copied_values))
+            raw_title = copied["title"]              # as scraped: this is what the model sees
             copied["title"], copied["location"] = clean_fields(copied["source"], copied["title"], copied["location"])
 
             try:
-                status, detail = extract_one(cur, job_id, desc, content_hash, copied, call, source_fields)
+                status, detail = extract_one(cur, job_id, desc, content_hash, copied, call, source_fields, raw_title)
                 posting_usage = save_usage(cur, call, job_id, copied["source"])   # same commit as the posting
                 conn.commit()                        # one posting at a time, so a crash loses nothing
             except BaseException as e:               # incl. Ctrl-C: put the row back, but still save what was spent

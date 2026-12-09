@@ -24,7 +24,7 @@ def raw(external_id, text=POSTING, status=COMPLETE, title="DATA ANALYST - Tanta 
 
 
 def test_collect_then_extract_end_to_end_and_both_are_idempotent(committing_db):
-    collector = FakeCollector(raw("A"), raw("B", title="DATA ANALYST - Banha Branch"), raw("C", status=PARTIAL))
+    collector = FakeCollector(raw("A"), raw("B"), raw("C", status=PARTIAL))
     calls = []
 
     def llm(system, user):

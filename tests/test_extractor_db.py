@@ -142,7 +142,7 @@ def test_a_reply_that_breaks_the_rules_twice_is_needs_review(committing_db):
 # ── dedup ──
 def test_identical_text_is_extracted_once_and_reused(committing_db):
     first = add_raw(committing_db, "A", title="DATA ANALYST - Tanta Branch")
-    second = add_raw(committing_db, "B", title="DATA ANALYST - Banha Branch", location="Egypt-Qalyubia-BANHA")
+    second = add_raw(committing_db, "B", title="DATA ANALYST - Tanta Branch", location="Egypt-Qalyubia-BANHA")
     llm = FakeLLM()
     counts = ex.run(conn=committing_db, call=llm)
     assert dict(counts) == {"extracted": 1, "reused": 1} and llm.calls == 1
@@ -532,6 +532,15 @@ def test_requeue_review_skips_rows_with_three_failures_even_for_a_new_prompt(com
     assert status_of(committing_db, twice)[0] == "complete"
     assert status_of(committing_db, thrice)[0] == "needs_review"
     assert status_of(committing_db, legacy)[0] == "needs_review"
+
+
+def test_same_text_is_reused_only_when_the_title_is_the_same_too(committing_db):
+    add_raw(committing_db, "A", title="Data Analyst")
+    add_raw(committing_db, "B", title="Sr. Data Analyst")                     # same text, other title
+    llm = FakeLLM()
+    assert dict(ex.run(conn=committing_db, call=llm)) == {"extracted": 2} and llm.calls == 2
+    add_raw(committing_db, "C", title="Sr. Data Analyst")                     # same text + same title as B
+    assert dict(ex.run(conn=committing_db, call=llm)) == {"reused": 1} and llm.calls == 2
 
 
 def test_same_text_is_reused_only_when_the_job_details_box_is_identical_too(committing_db):
