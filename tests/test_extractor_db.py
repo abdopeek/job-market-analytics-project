@@ -29,7 +29,7 @@ class FakeLLM:
         return self.reply if isinstance(self.reply, str) else json.dumps(self.reply)
 
 
-def bump_prompt(monkeypatch, source, version="v2"):
+def bump_prompt(monkeypatch, source, version="v99"):
     monkeypatch.setitem(prompts.PROMPTS, source, replace(prompts.PROMPTS[source], version=version))
 
 
@@ -40,12 +40,14 @@ def add_prompt(monkeypatch, source, marker="", version="v1"):
 
 
 def add_raw(conn, external_id, text=POSTING, status="complete", title="DATA ANALYST - Tanta Branch",
-            location="Egypt-Gharbia-TANTA", source="cib", claimed="NULL"):
+            location="Egypt-Gharbia-TANTA", source="cib", claimed="NULL", fields=None):
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO raw_jobs (source, external_id, title, company, location, description, content_hash, "
-        f"parse_status, is_target, claimed_at) VALUES (%s, %s, %s, 'Bank', %s, %s, %s, %s, %s, {claimed}) RETURNING id",
-        (source, external_id, title, location, text, content_hash(text), status, is_target(title)))
+        "parse_status, is_target, source_fields, claimed_at) "
+        f"VALUES (%s, %s, %s, 'Bank', %s, %s, %s, %s, %s, %s, {claimed}) RETURNING id",
+        (source, external_id, title, location, text, content_hash(text), status, is_target(title),
+         json.dumps(fields) if fields else None))
     conn.commit()
     return cur.fetchone()[0]
 
@@ -58,8 +60,8 @@ def status_of(conn, raw_id):
 
 def job_row(conn, raw_id):
     cur = conn.cursor()
-    cur.execute("SELECT title, location, purpose, min_yoe, education_level, duplicate_of, content_hash, "
-                "prompt_version, responsibilities FROM jobs WHERE raw_job_id = %s", (raw_id,))
+    cur.execute("SELECT title, location, skills, min_yoe, education_level, duplicate_of, content_hash, "
+                "prompt_version, certifications FROM jobs WHERE raw_job_id = %s", (raw_id,))
     return cur.fetchone()
 
 
@@ -69,9 +71,9 @@ def test_run_extracts_a_ready_row_with_cleaned_title_and_location(committing_db)
     llm = FakeLLM()
     counts = ex.run(conn=committing_db, call=llm)
     assert dict(counts) == {"extracted": 1} and llm.calls == 1
-    title, location, purpose, _, edu, dup, h, prompt, resp = job_row(committing_db, rid)
+    title, location, skills, min_yoe, edu, dup, h, prompt, certs = job_row(committing_db, rid)
     assert (title, location) == ("DATA ANALYST", "Gharbia")            # cleaned in jobs ...
-    assert purpose.startswith("To manage") and edu == "bachelor" and dup is None
+    assert skills == GOOD["skills"] and certs == ["CFA"] and min_yoe == 2 and edu == "bachelor" and dup is None
     assert h == content_hash(POSTING) and prompt == get_prompt("cib").version
     assert status_of(committing_db, rid) == ("extracted", None)
     cur = committing_db.cursor()
@@ -103,13 +105,38 @@ def test_source_filter(committing_db, monkeypatch):
     assert status_of(committing_db, a)[0] == "complete" and status_of(committing_db, b)[0] == "extracted"
 
 
-def test_a_posting_without_a_purpose_stores_null_not_an_empty_string(committing_db):
-    no_purpose = dict(GOOD, purpose=[], ignore=[2])               # line 2 is the purpose paragraph in POSTING
-    first = add_raw(committing_db, "A")
-    second = add_raw(committing_db, "B")                          # same text: will be a reuse
-    ex.run(conn=committing_db, call=FakeLLM(no_purpose))
-    assert job_row(committing_db, first)[2] is None
-    assert job_row(committing_db, second)[2] is None
+def test_new_rows_leave_the_old_columns_null(committing_db):
+    rid = add_raw(committing_db, "A")
+    ex.run(conn=committing_db, call=FakeLLM())
+    cur = committing_db.cursor()
+    cur.execute("SELECT purpose, responsibilities, qualifications, qual_flags, derived_version, model "
+                "FROM jobs WHERE raw_job_id = %s", (rid,))
+    assert cur.fetchone() == (None, None, None, None, None, ex.MODEL)
+
+
+def test_the_job_details_box_reaches_the_prompt(committing_db):
+    add_raw(committing_db, "A", fields={"education": "Bachelor's Degree", "keywords": ["Tableau"]})
+    seen = []
+
+    def llm(system, user):
+        seen.append(user)
+        return json.dumps(dict(GOOD, skills=["Tableau"]))       # only in the keyword tags: allowed
+    assert dict(ex.run(conn=committing_db, call=llm)) == {"extracted": 1}
+    # jsonb does not keep key order, so check the block and each line separately
+    assert "Job details from the site:" in seen[0] and "keywords: Tableau" in seen[0] and "education: Bachelor's Degree" in seen[0]
+
+
+def test_claim_next_returns_source_fields(committing_db):
+    add_raw(committing_db, "A", fields={"education": "x"})
+    row = ex.claim_next(committing_db.cursor())
+    assert row[3] == {"education": "x"}
+
+
+def test_a_reply_that_breaks_the_rules_twice_is_needs_review(committing_db):
+    rid = add_raw(committing_db, "A")
+    llm = FakeLLM(dict(GOOD, skills=["Kubernetes"]))
+    assert dict(ex.run(conn=committing_db, call=llm)) == {"needs_review": 1} and llm.calls == ex.ATTEMPTS
+    assert job_row(committing_db, rid) is None
 
 
 # ── dedup ──
@@ -124,6 +151,7 @@ def test_identical_text_is_extracted_once_and_reused(committing_db):
     assert reused[1] == "Qalyubia"                                # its own location, not the original's
     assert reused[2] == job_row(committing_db, first)[2]          # same labels
     assert reused[8] == job_row(committing_db, first)[8]          # jsonb copied intact
+    assert reused[3] == 2 and reused[4] == "bachelor"
     assert status_of(committing_db, second)[0] == "extracted"
 
 
@@ -245,18 +273,6 @@ def test_stale_claims_are_released_but_fresh_ones_are_not(committing_db):
     assert status_of(committing_db, fresh)[0] == "extracting"     # someone may still be working on it
 
 
-# ── derived fields without the LLM ──
-def test_reextract_derived_recomputes_only_older_rows_and_needs_no_llm(committing_db):
-    cur = committing_db.cursor()
-    for raw_id, version in ((1, "old"), (2, ex.DERIVED_VERSION)):
-        cur.execute("INSERT INTO jobs (raw_job_id, qualifications, derived_version, min_yoe) "
-                    "VALUES (%s, %s::jsonb, %s, 99)", (raw_id, json.dumps(["Bachelor's degree", "3 years experience"]), version))
-    assert ex.reextract_derived(cur) == 1
-    committing_db.commit()
-    cur.execute("SELECT raw_job_id, min_yoe, education_level, derived_version FROM jobs ORDER BY raw_job_id")
-    assert cur.fetchall() == [(1, 3, "bachelor", ex.DERIVED_VERSION), (2, 99, None, ex.DERIVED_VERSION)]
-
-
 # ── one prompt per source ──
 def test_each_source_is_labeled_with_its_own_prompt(committing_db, monkeypatch):
     add_prompt(monkeypatch, "other", marker="OTHER-SOURCE-MARKER")
@@ -266,7 +282,7 @@ def test_each_source_is_labeled_with_its_own_prompt(committing_db, monkeypatch):
     ex.run(conn=committing_db, call=llm)
     assert llm.calls == 2
     with_marker = [s for s in llm.systems if "OTHER-SOURCE-MARKER" in s]
-    assert len(with_marker) == 1 and any("Compliance" in s for s in llm.systems if s not in with_marker)
+    assert len(with_marker) == 1 and any("bank CIB" in s for s in llm.systems if s not in with_marker)
 
 
 def test_identical_text_from_two_sources_is_never_reused_across_them(committing_db, monkeypatch):
@@ -501,3 +517,12 @@ def test_requeue_review_skips_rows_with_three_failures_even_for_a_new_prompt(com
     assert status_of(committing_db, twice)[0] == "complete"
     assert status_of(committing_db, thrice)[0] == "needs_review"
     assert status_of(committing_db, legacy)[0] == "needs_review"
+
+
+def test_same_text_is_reused_only_when_the_job_details_box_is_identical_too(committing_db):
+    add_raw(committing_db, "A", fields={"education": "Bachelor's Degree"})
+    add_raw(committing_db, "B", fields={"education": "Diploma"})               # same text, other box
+    llm = FakeLLM()
+    assert dict(ex.run(conn=committing_db, call=llm)) == {"extracted": 2} and llm.calls == 2
+    add_raw(committing_db, "C", fields={"education": "Diploma"})               # same text + same box as B
+    assert dict(ex.run(conn=committing_db, call=llm)) == {"reused": 1} and llm.calls == 2

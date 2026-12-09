@@ -1,28 +1,25 @@
 """Score extractions against hand-verified answers. Pure functions: no database, no network.
 
 A record, predicted or expected, is a dict:
-  {"purpose": str | None, "responsibilities": [str], "qualifications": [str], "skills": [str],
+  {"skills": [str], "certifications": [str],
    "min_yoe": int | None, "max_yoe": int | None, "education_level": str | None}
 
-List fields (and the purpose, treated as a list of at most one item) are compared as sets of normalized
+List fields are compared as sets of normalized
 items, giving precision / recall / F1. Years and education are exact-match accuracy.
 """
 from database.hashing import normalize_text
-from transformers.extractor import strip_marker
 
-LIST_FIELDS = ["purpose", "responsibilities", "qualifications", "skills"]
+LIST_FIELDS = ["skills", "certifications"]
 EXACT_FIELDS = ["min_yoe", "max_yoe", "education_level"]
 
 
 def norm_item(text):
-    """A list bullet compared by its words, not by its marker, case or spacing."""
-    return normalize_text(strip_marker(text or ""))
+    """An item compared by its words, not by its case or spacing."""
+    return normalize_text(text or "")
 
 
 def items_of(record, field):
     value = record.get(field)
-    if field == "purpose":
-        value = [value] if value else []
     return {n for n in (norm_item(v) for v in (value or [])) if n}
 
 

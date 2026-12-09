@@ -5,10 +5,10 @@ import re
 from collections import Counter
 
 from openai import OpenAI
+from psycopg2.extras import Json
 from transformers.cleaning import clean_fields
 from data_collectors.target import is_target
 from transformers.prompts import NoPromptError, PROMPTS, get_prompt, registered_sources
-from transformers.qualifications import parse_qualifications, DERIVED_VERSION
 
 log = logging.getLogger(__name__)
 
@@ -31,19 +31,6 @@ REVIEW_STATUS = "needs_review"  # set on raw_jobs when the model's answer failed
 MAX_CONSECUTIVE_ERRORS = 5
 
 ATTEMPTS = 2
-MAX_IGNORED_SHARE = 0.5
-
-# Safety net: section titles the model files as content get moved to headings
-HEADING_RX = re.compile(
-    r"^\W*(job\s+purpose|purpose|about\s+(the\s+)?(role|job|us)|role\s+summary|summary|overview"
-    r"|key\s+accountabilit\w+|accountabilit\w+|responsibilit\w+|(key\s+)?duties"
-    r"|what\s+you['\u2019]?ll\s+(do|be\s+doing)|your\s+role"
-    r"|qualifications?(\s*(&|and|,)\s*(experience|skills))*|requirements?|who\s+you\s+are"
-    r"|what\s+we['\u2019]?re\s+looking\s+for|experience|skills?(\s+and\s+knowledge)?"
-    r"|what\s+we\s+offer|benefits)\s*:?\W*$",
-    re.I,
-)
-
 
 def build_system(source):
     """The system prompt for a source. Raises NoPromptError if the source has no registered prompt."""
@@ -93,131 +80,98 @@ def parse_json(text):
 INVISIBLE = {ord(c): None for c in "\u200b\u200c\u200d\ufeff\uf0a7"}
 INVISIBLE[0xA0] = " "
 
-MARKER_ONLY = re.compile(r"^(?:\d{1,2}[.)]|[•§▪·●\-–*]|o)$")     # a marker alone on its line
-LEAD_MARKER = re.compile(r"^(?:\d{1,2}[.)]\s*(?=\D)|[•§▪·●\-–*]\s+|o\s+)")
+LEVELS = ["high_school", "diploma", "bachelor", "master", "phd"]   # the allowed education_level values
+MAX_YEARS = 40
+MIN_POSTING_CHARS = 30      # shorter than this is not a posting; no model call
 
 
-def strip_marker(text):
-    return LEAD_MARKER.sub("", text, count=1).strip()
+def clean_posting(raw):
+    """Remove invisible characters, squeeze spaces, drop blank lines."""
+    lines = (re.sub(r"[ \t]+", " ", ln).strip() for ln in (raw or "").replace("\r", "").translate(INVISIBLE).split("\n"))
+    return "\n".join(ln for ln in lines if ln)
 
 
-def prepare_lines(raw):
-    """Clean invisible characters, drop blank lines, glue marker-only lines to the next line."""
-    lines, pending = [], ""
-    for ln in raw.replace("\r", "").translate(INVISIBLE).split("\n"):
-        ln = re.sub(r"[ \t]+", " ", ln).strip()
-        if not ln:
+def details_text(source_fields):
+    """The site's job-details box as 'key: value' lines ('' when there is nothing to show)."""
+    lines = []
+    for key, value in (source_fields or {}).items():
+        if isinstance(value, list):
+            value = ", ".join(str(v) for v in value)
+        if value not in (None, ""):
+            lines.append(f"{key}: {value}")
+    return "\n".join(lines)
+
+
+def build_user(posting, details):
+    return posting + ("\n\nJob details from the site:\n" + details if details else "")
+
+
+def squash(text):
+    """Lower-case and collapse whitespace, so 'Power  BI' matches 'power bi'."""
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def in_text(item, haystack):
+    """Is item in the text? ASCII items must be whole words ("R" must not match "required", "Go" not "good");
+    Arabic items match as plain substrings because prefixes like و/ال/ب attach to the word."""
+    if item.isascii():
+        # neighbours checked are Latin letters/digits only, so "والSQL" (Arabic prefix glued on) still matches
+        return re.search(r"(?<![A-Za-z0-9_])" + re.escape(item) + r"(?![A-Za-z0-9_])", haystack) is not None
+    return item in haystack
+
+
+def validate(out, source_text):
+    """Check the model's JSON. Returns (parsed, problems); parsed is the clean 5-field dict.
+    source_text is the posting plus the job-details text: every skill/certification must appear in it."""
+    if not isinstance(out, dict):
+        return None, ["the reply must be a JSON object"]
+    problems, parsed = [], {}
+
+    for key in ("min_yoe", "max_yoe"):
+        v = out.get(key)
+        # bool is a subclass of int in Python, so True would pass isinstance(v, int) without this check
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= MAX_YEARS):
+            problems.append(f"{key} must be an integer 0-{MAX_YEARS} or null, got {v!r}")
+        parsed[key] = v
+    lo, hi = parsed["min_yoe"], parsed["max_yoe"]
+    if isinstance(lo, int) and isinstance(hi, int) and lo > hi:
+        problems.append(f"min_yoe {lo} is greater than max_yoe {hi}")
+
+    edu = out.get("education_level")
+    if edu is not None and edu not in LEVELS:
+        problems.append(f"education_level must be one of {LEVELS} or null, got {edu!r}")
+    parsed["education_level"] = edu
+
+    haystack = squash(source_text)
+    for key in ("certifications", "skills"):
+        items = out.get(key)
+        if not isinstance(items, list) or not all(isinstance(i, str) for i in items):
+            problems.append(f"{key} must be a list of strings")
             continue
-        if MARKER_ONLY.match(ln):
-            pending = ln
-            continue
-        if pending:
-            ln, pending = f"{pending} {ln}", ""
-        lines.append(ln)
-    return lines
-
-
-CONTENT = {"purpose", "responsibilities", "qualifications", "skills"}
-
-
-def as_ints(value):
-    if value is None:
-        return []
-    if not isinstance(value, list):
-        raise ValueError(f"expected a list of ints, got {value!r}")
-    return [int(x) for x in value]
-
-
-def assign(out, n):
-    owner, groups, problem = {}, [], []
-
-    def claim(nums, cat):
-        for k in nums:
-            if not 1 <= k <= n:
-                raise ValueError(f"line number {k} is out of range")
-            elif owner.get(k) == "subsection" and cat == "headings":
-                pass        # the model often lists a subsection title under headings too; it is still the subsection
-            elif k in owner:
-                problem.append(f"line {k} assigned twice ({owner[k]} and {cat})")
-            else:
-                owner[k] = cat
-
-    claim(as_ints(out.get("purpose")), "purpose")
-    for g in out.get("responsibilities", []):
-        sub = g.get("subsection")
-        sub = int(sub) if sub not in (None, "", "null") else None
-        nums = as_ints(g.get("lines"))
-        if sub is not None:
-            claim([sub], "subsection")
-        claim(nums, "responsibilities")
-        groups.append((sub, nums))
-
-    for cat in ("qualifications", "skills", "headings", "ignore"):
-        claim(as_ints(out.get(cat)), cat)
-
-    missing = [k for k in range(1, n + 1) if k not in owner]
-    if missing:
-        problem.append(f"lines {missing} are unassigned")
-    return owner, groups, problem
-
-
-def convert(lines, out):
-    n = len(lines)
-    owner, groups, problems = assign(out, n)
-    wrapped = {k for k in as_ints(out.get("wrapped")) if 2 <= k <= n and k in owner}
-    for k, cat in list(owner.items()):
-        if cat in CONTENT and HEADING_RX.match(lines[k - 1]):
-            owner[k] = "headings"
-
-    subsection_of = {}
-    for sub, nums in groups:
-        label = strip_marker(lines[sub - 1]).rstrip(":").strip() if sub else None
-        for k in nums:
-            subsection_of[k] = label
-
-    entries = []
-    for k in range(1, n + 1):
-        cat = owner.get(k)
-        if cat not in CONTENT:
-            continue
-        text = strip_marker(lines[k - 1])
-        if not text:
-            continue
-        sub = subsection_of.get(k) if cat == "responsibilities" else None
-        prev = entries[-1] if entries else None
-        joins_previous = (prev and prev[0] == cat and prev[1] == sub) and (cat == "purpose" or k in wrapped)
-        if joins_previous:
-            prev[2] += " " + text
-        else:
-            entries.append([cat, sub, text])
-
-    parsed = {"purpose": "", "responsibilities": [], "qualifications": [], "skills": []}
-    for cat, sub, text in entries:
-        if cat == "purpose":
-            parsed["purpose"] = (parsed["purpose"] + " " + text).strip()
-        elif cat == "responsibilities":
-            parsed["responsibilities"].append({"subsection": sub, "text": text})
-        else:
-            parsed[cat].append(text)
-
-    if not parsed["responsibilities"]:
-        problems.append("no responsibilities found")
-    total = sum(len(l) for l in lines) or 1
-    ignored = sum(len(lines[k - 1]) for k, c in owner.items() if c == "ignore")
-
-    if ignored / total > MAX_IGNORED_SHARE:
-        problems.append(f"ignored {ignored} of {total} characters ({ignored / total:.0%})")
+        clean, seen = [], set()
+        for item in items:
+            k = squash(item)
+            if not k or k in seen:          # blank or repeated (case-insensitive): just drop it
+                continue
+            seen.add(k)
+            clean.append(item.strip())
+        absent = [i for i in clean if not in_text(squash(i), haystack)]
+        if absent:
+            problems.append(f"{key} not found in the posting or job details: {absent}")
+        parsed[key] = clean
     return parsed, problems
 
 
-def process(raw, source, call):
+def process(raw, source, call, source_fields=None):
     """Label one posting. Returns (parsed, status, problems). Never touches the database."""
-    lines = prepare_lines(raw)
-    if len(lines) < 3:
+    posting = clean_posting(raw)
+    if len(posting) < MIN_POSTING_CHARS:
         return None, REVIEW_STATUS, ["posting too short"]
 
     system = build_system(source)
-    user = "\n".join(f"[{i}] {l}" for i, l in enumerate(lines, 1))
+    details = details_text(source_fields)
+    user = build_user(posting, details)
+    source_text = posting + "\n" + details         # what a skill/certification may be quoted from
     parsed, problems = None, []
     for _ in range(ATTEMPTS):
         message = user
@@ -233,9 +187,9 @@ def process(raw, source, call):
             return None, "error", [f"{type(e).__name__}: {e}"]
 
         try:
-            parsed, problems = convert(lines, parse_json(reply))
-        except Exception as e:                        # bad JSON or an unexpected shape is a problem with this
-            parsed, problems = None, [f"{type(e).__name__}: {e}"]   # answer, never an "API error"
+            parsed, problems = validate(parse_json(reply), source_text)
+        except Exception as e:                        # bad JSON is a problem with this answer,
+            parsed, problems = None, [f"{type(e).__name__}: {e}"]   # never an "API error"
 
         if not problems:
             return parsed, DONE_STATUS, []
@@ -262,14 +216,13 @@ RAW_COPY = {
 }
 
 FINAL_TABLE = "jobs"
-JSON_COLS = {"responsibilities", "qualifications", "skills", "certifications", "qual_flags"}
+JSON_COLS = {"skills", "certifications"}   # the other old jsonb columns are left NULL for new rows
 
 CLAIMED_STATUS = "extracting"
 CLAIM_TIMEOUT_MINUTES = 30      # a claim older than this is a crashed run; its row goes back to the queue
 
 # what an identical posting can inherit from an already extracted one
-EXTRACTED_COLS = ["purpose", "responsibilities", "qualifications", "skills", "min_yoe", "max_yoe",
-                  "education_level", "certifications", "qual_flags", "model"]
+EXTRACTED_COLS = ["skills", "min_yoe", "max_yoe", "education_level", "certifications", "model"]
 
 
 def release_stale_claims(cur):
@@ -328,7 +281,7 @@ def claim_next(cur, source=None, skip_ids=()):
            "AND source = ANY(%s) AND is_target")
     params = [CLAIMED_STATUS, READY_STATUS, list(skip_ids), eligible_sources(source)]
     sql += (f" ORDER BY {RAW_ID} FOR UPDATE SKIP LOCKED LIMIT 1) "
-            f"RETURNING {RAW_ID}, {RAW_DESC}, content_hash, {', '.join(RAW_COPY)}")
+            f"RETURNING {RAW_ID}, {RAW_DESC}, content_hash, source_fields, {', '.join(RAW_COPY)}")
     cur.execute(sql, params)
     return cur.fetchone()
 
@@ -348,15 +301,17 @@ def backfill_job_hashes(cur):
                 f"WHERE r.{RAW_ID} = j.raw_job_id AND j.content_hash IS NULL AND r.content_hash IS NOT NULL")
 
 
-def find_reusable(cur, content_hash, job_id, source, prompt_version):
+def find_reusable(cur, content_hash, job_id, source, prompt_version, source_fields=None):
     """An original (not itself a reuse) extraction of the same text from the same source, made with the
-    given prompt version and the current derivation version. None when there isn't one, so a version
-    bump re-extracts."""
+    given prompt version and the same job-details box (the model sees both). None when there isn't one, so a
+    version bump re-extracts."""
     cur.execute(
-        f"SELECT raw_job_id, {', '.join(EXTRACTED_COLS)} FROM {FINAL_TABLE} "
-        "WHERE content_hash = %s AND source = %s AND prompt_version = %s AND derived_version = %s "
-        "AND duplicate_of IS NULL AND raw_job_id <> %s ORDER BY raw_job_id LIMIT 1",
-        (content_hash, source, prompt_version, DERIVED_VERSION, job_id))
+        f"SELECT j.raw_job_id, {', '.join('j.' + c for c in EXTRACTED_COLS)} FROM {FINAL_TABLE} j "
+        f"JOIN {RAW_TABLE} r ON r.{RAW_ID} = j.raw_job_id "
+        "WHERE j.content_hash = %s AND j.source = %s AND j.prompt_version = %s "
+        "AND r.source_fields IS NOT DISTINCT FROM %s::jsonb "
+        "AND j.duplicate_of IS NULL AND j.raw_job_id <> %s ORDER BY j.raw_job_id LIMIT 1",
+        (content_hash, source, prompt_version, Json(source_fields) if source_fields else None, job_id))
     row = cur.fetchone()
     return dict(zip(["raw_job_id", *EXTRACTED_COLS], row)) if row else None
 
@@ -374,20 +329,15 @@ def _upsert_job(cur, values):
 
 
 def save_job(cur, job_id, copied, parsed, prompt_version, content_hash=None):
-    d = parse_qualifications(parsed["qualifications"])
+    # purpose / responsibilities / qualifications / qual_flags / derived_version are old columns: not written
     _upsert_job(cur, {
         "raw_job_id": job_id,
         **copied,                                    # title, company, location, source, first_seen_at
-        "purpose": parsed["purpose"] or None,        # postings with no purpose section: NULL, not ''
-        "responsibilities": json.dumps(parsed["responsibilities"], ensure_ascii=False),
-        "qualifications": json.dumps(parsed["qualifications"], ensure_ascii=False),
         "skills": json.dumps(parsed["skills"], ensure_ascii=False),
-        "min_yoe": d["min_yoe"],
-        "max_yoe": d["max_yoe"],
-        "education_level": d["education_level"],
-        "certifications": json.dumps(d["certifications"]),
-        "qual_flags": json.dumps(d["flags"]),
-        "derived_version": DERIVED_VERSION,
+        "min_yoe": parsed["min_yoe"],
+        "max_yoe": parsed["max_yoe"],
+        "education_level": parsed["education_level"],
+        "certifications": json.dumps(parsed["certifications"], ensure_ascii=False),
         "prompt_version": prompt_version,
         "model": MODEL,
         "content_hash": content_hash,
@@ -401,9 +351,7 @@ def save_reused(cur, job_id, copied, reusable, prompt_version, content_hash):
     for col in EXTRACTED_COLS:
         value = reusable[col]
         values[col] = json.dumps(value, ensure_ascii=False) if col in JSON_COLS else value
-    values["purpose"] = values["purpose"] or None
-    values.update(derived_version=DERIVED_VERSION, prompt_version=prompt_version,
-                  content_hash=content_hash, duplicate_of=reusable["raw_job_id"])
+    values.update(prompt_version=prompt_version, content_hash=content_hash, duplicate_of=reusable["raw_job_id"])
     _upsert_job(cur, values)
 
 
@@ -435,22 +383,6 @@ def requeue_review(cur):
             (READY_STATUS, REVIEW_STATUS, source, prompt.version, FAILURE_LIMIT))
         total += cur.rowcount
     return total
-
-
-def reextract_derived(cur):
-    """Recompute the regex-derived fields (years, education, certifications) from the stored
-    qualification lines of every job made with an older DERIVED_VERSION. No LLM call."""
-    cur.execute(f"SELECT raw_job_id, qualifications FROM {FINAL_TABLE} WHERE derived_version IS DISTINCT FROM %s",
-                (DERIVED_VERSION,))
-    rows = cur.fetchall()
-    for job_id, qualifications in rows:
-        d = parse_qualifications(qualifications or [])
-        cur.execute(
-            f"UPDATE {FINAL_TABLE} SET min_yoe = %s, max_yoe = %s, education_level = %s, "
-            "certifications = %s::jsonb, qual_flags = %s::jsonb, derived_version = %s WHERE raw_job_id = %s",
-            (d["min_yoe"], d["max_yoe"], d["education_level"], json.dumps(d["certifications"]),
-             json.dumps(d["flags"]), DERIVED_VERSION, job_id))
-    return len(rows)
 
 
 def save_usage(cur, call, job_id, source):
@@ -508,19 +440,19 @@ def save_unsaved_usage(conn, cur, call, job_id, source):
         return Counter()
 
 
-def extract_one(cur, job_id, desc, content_hash, copied, call):
+def extract_one(cur, job_id, desc, content_hash, copied, call, source_fields=None):
     """Label one claimed posting and write the outcome. Returns (status, detail); the caller commits.
     status: reused | extracted | needs_review | error (an error releases the claim so a later run retries)."""
     source = copied["source"]
     version = get_prompt(source).version
-    reusable = find_reusable(cur, content_hash, job_id, source, version) if content_hash else None
+    reusable = find_reusable(cur, content_hash, job_id, source, version, source_fields) if content_hash else None
     if reusable:
         save_reused(cur, job_id, copied, reusable, version, content_hash)
         clear_failure(cur, job_id)
         set_raw_status(cur, job_id, DONE_STATUS)
         return "reused", reusable["raw_job_id"]
 
-    parsed, status, problems = process(desc, source, call)
+    parsed, status, problems = process(desc, source, call, source_fields)
     if status == "error":
         release_claim(cur, job_id)
         return "error", problems[0]
@@ -570,13 +502,13 @@ def run(limit=None, source=None, conn=None, call=None, max_spend=RUN_SPEND_CAP):
             conn.commit()
             if row is None:
                 break
-            job_id, desc, content_hash, *copied_values = row
+            job_id, desc, content_hash, source_fields, *copied_values = row
             seen.add(job_id)
             copied = dict(zip(RAW_COPY.values(), copied_values))
             copied["title"], copied["location"] = clean_fields(copied["source"], copied["title"], copied["location"])
 
             try:
-                status, detail = extract_one(cur, job_id, desc, content_hash, copied, call)
+                status, detail = extract_one(cur, job_id, desc, content_hash, copied, call, source_fields)
                 posting_usage = save_usage(cur, call, job_id, copied["source"])   # same commit as the posting
                 conn.commit()                        # one posting at a time, so a crash loses nothing
             except BaseException as e:               # incl. Ctrl-C: put the row back, but still save what was spent
@@ -621,18 +553,10 @@ if __name__ == "__main__":
     ap.add_argument("--print-migration", action="store_true", help="print database/schema.sql")
     ap.add_argument("--retry-review", action="store_true",
                     help="re-queue needs_review rows that their source's current prompt version has not failed on yet")
-    ap.add_argument("--reextract-derived", action="store_true",
-                    help="recompute years/education/certifications for older DERIVED_VERSION rows (no LLM) and exit")
     args = ap.parse_args()
 
     if args.print_migration:
         print((Path(__file__).resolve().parent.parent / "database" / "schema.sql").read_text(encoding="utf-8"))
-    elif args.reextract_derived:
-        connection = get_connection()
-        cursor = connection.cursor()
-        n = reextract_derived(cursor)
-        connection.commit()
-        print(f"{n} job(s) re-derived with derived_version {DERIVED_VERSION}")
     else:
         connection = get_connection()
         if args.retry_review:

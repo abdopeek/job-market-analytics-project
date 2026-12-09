@@ -7,36 +7,28 @@ from transformers.prompts import NoPromptError
 
 POSTING = """Job Purpose:
 To manage the branch cash operations.
-Key Accountabilities
-Reporting
-1. Raise issues to the supervisor
-2. Prepare the monthly exception report in
-a timely manner
 Qualifications
-Bachelor's degree in commerce
+Bachelor's degree in commerce, 2-4 years in banking using Python and Power  BI.
+CFA is preferred.
 Good command of English and Arabic"""
 
-# numbered lines produced from POSTING (see test_prepare_lines)
-GOOD = {"purpose": [2], "responsibilities": [{"subsection": 4, "lines": [5, 6, 7]}],
-        "qualifications": [9], "skills": [10], "headings": [1, 3, 8], "ignore": [], "wrapped": [7]}
+GOOD = {"min_yoe": 2, "max_yoe": 4, "education_level": "bachelor", "certifications": ["CFA"],
+        "skills": ["Python", "Power BI", "English", "Arabic"]}
 
 
-# ── prepare_lines ──
-def test_prepare_lines_drops_blanks_and_glues_markers():
-    raw = "Title\n\n1.\nFirst duty\n•\nSecond duty\n​Zero width space"
-    assert ex.prepare_lines(raw) == ["Title", "1. First duty", "• Second duty", "Zero width space"]
+# ── cleaning and the user message ──
+def test_clean_posting_drops_blanks_invisibles_and_extra_spaces():
+    raw = "Title\r\n\r\n  Zero\u200bwidth   space \n\xa0\nEnd"
+    assert ex.clean_posting(raw) == "Title\nZerowidth space\nEnd"
 
 
-def test_prepare_lines_numbering_matches_fixture():
-    assert len(ex.prepare_lines(POSTING)) == 10
-
-
-# ── strip_marker ──
-@pytest.mark.parametrize("text, out", [("1. Do work", "Do work"), ("• Do work", "Do work"),
-                                       ("- Do work", "Do work"), ("Do work", "Do work"),
-                                       ("2024 plan", "2024 plan")])
-def test_strip_marker(text, out):
-    assert ex.strip_marker(text) == out
+def test_details_block_is_built_from_source_fields_and_omitted_when_empty():
+    fields = {"experience_min": 1, "experience_max": None, "education": "Bachelor's Degree",
+              "keywords": ["SQL", "Excel"]}
+    assert ex.details_text(fields) == "experience_min: 1\neducation: Bachelor's Degree\nkeywords: SQL, Excel"
+    assert ex.details_text(None) == "" and ex.details_text({"education": None}) == ""
+    assert ex.build_user("posting", "") == "posting"
+    assert ex.build_user("posting", "education: x") == "posting\n\nJob details from the site:\neducation: x"
 
 
 # ── parse_json ──
@@ -50,62 +42,63 @@ def test_parse_json_without_object_raises():
         ex.parse_json("sorry, no")
 
 
-# ── assign ──
-def test_assign_good_answer_has_no_problems():
-    owner, groups, problems = ex.assign(GOOD, 10)
-    assert problems == [] and owner[4] == "subsection" and groups == [(4, [5, 6, 7])]
+# ── validate ──
+def check(out, text=POSTING):
+    return ex.validate(out, text)
 
 
-def test_assign_reports_duplicates_and_missing_lines():
-    bad = dict(GOOD, skills=[9], ignore=[])        # 9 twice, 10 missing
-    _, _, problems = ex.assign(bad, 10)
-    assert any("line 9 assigned twice" in p for p in problems)
-    assert any("unassigned" in p and "10" in p for p in problems)
+def test_good_answer_has_no_problems():
+    parsed, problems = check(GOOD)
+    assert problems == [] and parsed == GOOD
 
 
-def test_assign_accepts_a_subsection_title_also_listed_as_a_heading():
-    out = dict(GOOD, headings=[1, 3, 4, 8])        # line 4 is the subsection AND in headings
-    owner, _, problems = ex.assign(out, 10)
-    assert problems == [] and owner[4] == "subsection"
+def test_skill_not_in_the_posting_is_a_problem():
+    _, problems = check(dict(GOOD, skills=["Python", "Kubernetes"]))
+    assert len(problems) == 1 and "Kubernetes" in problems[0] and "Python" not in problems[0]
 
 
-def test_assign_still_rejects_other_double_assignments():
-    _, _, problems = ex.assign(dict(GOOD, headings=[1, 3, 5, 8]), 10)   # 5 is a responsibility line
-    assert any("line 5 assigned twice" in p for p in problems)
+def test_skill_only_in_the_job_details_keywords_is_fine():
+    text = POSTING + "\nkeywords: Tableau, Excel"
+    assert check(dict(GOOD, skills=["Tableau"]), text)[1] == []
 
 
-def test_assign_out_of_range_raises():
-    with pytest.raises(ValueError):
-        ex.assign(dict(GOOD, skills=[99]), 10)
+def test_case_and_whitespace_differences_are_fine():
+    assert check(dict(GOOD, skills=["power bi", "PYTHON"]))[1] == []    # posting has "Power  BI"
 
 
-# ── convert ──
-def test_convert_builds_sections_and_joins_wrapped_lines():
-    lines = ex.prepare_lines(POSTING)
-    parsed, problems = ex.convert(lines, GOOD)
-    assert problems == []
-    assert parsed["purpose"] == "To manage the branch cash operations."
-    assert parsed["responsibilities"] == [
-        {"subsection": "Reporting", "text": "Raise issues to the supervisor"},
-        {"subsection": "Reporting", "text": "Prepare the monthly exception report in a timely manner"},
-    ]
-    assert parsed["qualifications"] == ["Bachelor's degree in commerce"]
-    assert parsed["skills"] == ["Good command of English and Arabic"]
+def test_preferred_certification_is_accepted_and_invented_one_is_not():
+    assert check(dict(GOOD, certifications=["CFA"]))[1] == []
+    assert "PMP" in check(dict(GOOD, certifications=["PMP"]))[1][0]
 
 
-def test_convert_moves_heading_like_content_to_headings():
-    lines = ["Qualifications", "Bachelor's degree", "Fluent English"]
-    out = {"qualifications": [1, 2], "skills": [3], "responsibilities": []}
-    parsed, _ = ex.convert(lines, out)
-    assert parsed["qualifications"] == ["Bachelor's degree"]
+def test_duplicate_skills_are_dropped_silently():
+    parsed, problems = check(dict(GOOD, skills=["Python", "python", " Python "]))
+    assert problems == [] and parsed["skills"] == ["Python"]
 
 
-def test_convert_flags_missing_responsibilities_and_heavy_ignoring():
-    lines = ["Some purpose text here", "Apply now via our website at example dot com please", "Qualifications"]
-    out = {"purpose": [1], "ignore": [2], "headings": [3], "responsibilities": []}
-    _, problems = ex.convert(lines, out)
-    assert "no responsibilities found" in problems
-    assert any(p.startswith("ignored") for p in problems)
+@pytest.mark.parametrize("bad", [41, -1, "3", 2.5, True])
+def test_bad_years_are_a_problem(bad):
+    assert any("min_yoe" in p for p in check(dict(GOOD, min_yoe=bad, max_yoe=None))[1])
+
+
+def test_years_at_the_edges_and_null_are_fine():
+    assert check(dict(GOOD, min_yoe=0, max_yoe=40))[1] == []
+    assert check(dict(GOOD, min_yoe=None, max_yoe=None))[1] == []
+
+
+def test_min_greater_than_max_is_a_problem():
+    assert any("greater than" in p for p in check(dict(GOOD, min_yoe=5, max_yoe=2))[1])
+
+
+def test_bad_education_is_a_problem_and_null_is_fine():
+    assert any("education_level" in p for p in check(dict(GOOD, education_level="degree"))[1])
+    assert check(dict(GOOD, education_level=None))[1] == []
+
+
+def test_wrong_shapes_are_problems_not_crashes():
+    assert check(["not", "an", "object"])[1]
+    assert any("skills" in p for p in check(dict(GOOD, skills="Python"))[1])
+    assert any("certifications" in p for p in check(dict(GOOD, certifications=[1]))[1])
 
 
 # ── process (with a scripted fake LLM) ──
@@ -122,32 +115,37 @@ def scripted(*replies):
     return call
 
 
-def test_process_success_first_try():
+def test_process_success_first_try_and_sends_posting_plus_details():
     call = scripted(GOOD)
-    parsed, status, problems = ex.process(POSTING, "cib", call)
-    assert status == ex.DONE_STATUS and problems == [] and len(call.calls) == 1
-    assert parsed["purpose"]
+    parsed, status, problems = ex.process(POSTING, "wuzzuf", call, {"education": "Bachelor's Degree"})
+    assert status == ex.DONE_STATUS and problems == [] and parsed == GOOD and len(call.calls) == 1
+    assert call.calls[0].startswith("Job Purpose:") and call.calls[0].endswith(
+        "Job details from the site:\neducation: Bachelor's Degree")
+
+
+def test_process_without_source_fields_has_no_details_block():
+    call = scripted(GOOD)
+    ex.process(POSTING, "cib", call)
+    assert "Job details" not in call.calls[0]
 
 
 def test_process_retries_with_problems_then_succeeds():
-    call = scripted(dict(GOOD, skills=[]), GOOD)          # line 10 unassigned the first time
+    call = scripted(dict(GOOD, skills=["Kubernetes"]), GOOD)
     _, status, _ = ex.process(POSTING, "cib", call)
     assert status == ex.DONE_STATUS and len(call.calls) == 2
-    assert "previous attempt had the following problems" in call.calls[1]
+    assert "previous attempt had the following problems" in call.calls[1] and "Kubernetes" in call.calls[1]
 
 
-def test_process_gives_up_as_needs_review():
-    call = scripted("not json at all")
+def test_process_two_bad_replies_need_review():
+    call = scripted(dict(GOOD, min_yoe=99))
     parsed, status, problems = ex.process(POSTING, "cib", call)
+    assert status == ex.REVIEW_STATUS and "min_yoe" in problems[0] and len(call.calls) == ex.ATTEMPTS
+
+
+def test_process_not_json_needs_review():
+    call = scripted("not json at all")
+    _, status, problems = ex.process(POSTING, "cib", call)
     assert status == ex.REVIEW_STATUS and problems and len(call.calls) == ex.ATTEMPTS
-
-
-def test_process_parser_bug_is_a_review_not_an_api_error(monkeypatch):
-    def boom(lines, out):
-        raise IndexError("list index out of range")
-    monkeypatch.setattr(ex, "convert", boom)
-    _, status, problems = ex.process(POSTING, "cib", scripted(GOOD))
-    assert status == ex.REVIEW_STATUS and "IndexError" in problems[0]
 
 
 def test_process_cut_off_reply_is_retried():
@@ -167,11 +165,20 @@ def test_process_short_posting_needs_review_without_calling_llm():
     assert status == ex.REVIEW_STATUS and call.calls == []
 
 
-def test_build_system_adds_source_omissions():
-    assert "Compliance" in ex.build_system("cib")
-    assert "__EXTRA_OMIT__" not in ex.build_system("cib")
-
-
 def test_a_source_without_a_prompt_is_refused_not_given_another_sources_prompt():
     with pytest.raises(NoPromptError, match="unknown-source"):
         ex.build_system("unknown-source")
+
+
+# ── whole-word matching for ASCII items ──
+@pytest.mark.parametrize("item, text, ok", [
+    ("R", "we need required skills", False), ("R", "Skills: R, Python", True),
+    ("Go", "a good team", False), ("Go", "Python and Go.", True),
+    ("C#", "knowledge of C# and SQL", True), (".NET", "ASP.NET or .NET core", True),
+    ("Node.js", "React and Node.js", True),
+    ("المحاسبة", "خبرة في والمحاسبة المالية", True),     # Arabic prefix و is attached: plain substring
+    ("SQL", "اجادة والSQL", True),                         # Arabic prefix glued onto an English skill
+])
+def test_skill_matching_is_by_whole_word_for_ascii_only(item, text, ok):
+    _, problems = ex.validate(dict(GOOD, skills=[item], certifications=[]), text)
+    assert (problems == []) is ok

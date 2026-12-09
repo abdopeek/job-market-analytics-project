@@ -2,7 +2,7 @@
 
 Stored as evaluation/gold/<source>.json, a list of records:
   {"verified": false, "external_id": "...", "title": "...", "notes": "",
-   "expected": {purpose, responsibilities, qualifications, skills, min_yoe, max_yoe, education_level},
+   "expected": {skills, certifications, min_yoe, max_yoe, education_level},
    "posting": "<the cleaned posting text the model saw>"}
 
 `sample` pre-fills "expected" with what the pipeline extracted, to save typing. That is NOT an answer key
@@ -12,11 +12,11 @@ model would be graded against itself.
 import json
 from pathlib import Path
 
+from evaluation import scoring
 from evaluation.scoring import aggregate, score_record
-from transformers.qualifications import parse_qualifications
 
 GOLD_DIR = Path(__file__).resolve().parent / "gold"
-FIELDS = ["purpose", "responsibilities", "qualifications", "skills", "min_yoe", "max_yoe", "education_level"]
+FIELDS = ["skills", "certifications", "min_yoe", "max_yoe", "education_level"]
 
 
 def gold_path(source):
@@ -37,14 +37,9 @@ def verified_only(records):
     return [r for r in records if r.get("verified") is True]
 
 
-def _record_from_job(purpose, responsibilities, qualifications, skills, min_yoe, max_yoe, education):
-    return {
-        "purpose": purpose or None,
-        "responsibilities": [r["text"] if isinstance(r, dict) else r for r in (responsibilities or [])],
-        "qualifications": list(qualifications or []),
-        "skills": list(skills or []),
-        "min_yoe": min_yoe, "max_yoe": max_yoe, "education_level": education,
-    }
+def _record_from_job(skills, certifications, min_yoe, max_yoe, education):
+    return {"skills": list(skills or []), "certifications": list(certifications or []),
+            "min_yoe": min_yoe, "max_yoe": max_yoe, "education_level": education}
 
 
 def export_sample(conn, source, n=20, seed="1"):
@@ -54,8 +49,8 @@ def export_sample(conn, source, n=20, seed="1"):
     have = [r["external_id"] for r in records]
     cur = conn.cursor()
     cur.execute(
-        "SELECT r.external_id, r.title, r.description, j.purpose, j.responsibilities, j.qualifications, "
-        "j.skills, j.min_yoe, j.max_yoe, j.education_level FROM jobs j JOIN raw_jobs r ON r.id = j.raw_job_id "
+        "SELECT r.external_id, r.title, r.description, j.skills, j.certifications, "
+        "j.min_yoe, j.max_yoe, j.education_level FROM jobs j JOIN raw_jobs r ON r.id = j.raw_job_id "
         "WHERE j.source = %s AND j.duplicate_of IS NULL AND r.external_id <> ALL(%s) "
         "ORDER BY md5(r.external_id || %s) LIMIT %s", (source, have, str(seed), n))
     added = 0
@@ -72,7 +67,7 @@ def predict_stored(conn, source, external_ids):
     """What the pipeline stored in jobs for these postings ({} entry missing = nothing extracted)."""
     cur = conn.cursor()
     cur.execute(
-        "SELECT r.external_id, j.purpose, j.responsibilities, j.qualifications, j.skills, j.min_yoe, "
+        "SELECT r.external_id, j.skills, j.certifications, j.min_yoe, "
         "j.max_yoe, j.education_level FROM jobs j JOIN raw_jobs r ON r.id = j.raw_job_id "
         "WHERE j.source = %s AND r.external_id = ANY(%s)", (source, list(external_ids)))
     out = {row[0]: _record_from_job(*row[1:]) for row in cur.fetchall()}
@@ -81,18 +76,18 @@ def predict_stored(conn, source, external_ids):
 
 
 def predict_rerun(records, source, call):
-    """Run the CURRENT prompt and parsers on the gold postings without touching the database, so a prompt
-    change can be measured before it replaces any stored data. Costs one model call per posting."""
+    """Run the CURRENT prompt on the gold postings without touching the database, so a prompt change can
+    be measured before it replaces any stored data. Costs one model call per posting.
+    (Gold records don't keep the site's job-details box, so the model sees the posting text only.)"""
     from transformers.extractor import DONE_STATUS, process
 
     out = {}
     for rec in records:
         parsed, status, _ = process(rec["posting"], source, call)
         if status == DONE_STATUS:
-            d = parse_qualifications(parsed["qualifications"])
             out[rec["external_id"]] = _record_from_job(
-                parsed["purpose"], parsed["responsibilities"], parsed["qualifications"], parsed["skills"],
-                d["min_yoe"], d["max_yoe"], d["education_level"])
+                parsed["skills"], parsed["certifications"], parsed["min_yoe"], parsed["max_yoe"],
+                parsed["education_level"])
     return out
 
 
@@ -112,16 +107,16 @@ def evaluate(source, predictions, records=None):
 
 def format_errors(details, limit=5):
     bad = [d for d in details if not d[2]["perfect"]]
-    bad.sort(key=lambda d: -sum(d[2][f]["fp"] + d[2][f]["fn"] for f in ("purpose", "responsibilities", "qualifications", "skills")))
+    bad.sort(key=lambda d: -sum(d[2][f]["fp"] + d[2][f]["fn"] for f in scoring.LIST_FIELDS))
     lines = []
     for external_id, title, s in bad[:limit]:
         lines.append(f"-- {external_id} {title}")
-        for field in ("purpose", "responsibilities", "qualifications", "skills"):
+        for field in scoring.LIST_FIELDS:
             for item in s[field]["missing"]:
                 lines.append(f"   {field}: MISSING {item[:110]}")
             for item in s[field]["extra"]:
                 lines.append(f"   {field}: EXTRA   {item[:110]}")
-        for field in ("min_yoe", "max_yoe", "education_level"):
+        for field in scoring.EXACT_FIELDS:
             if not s[field]["ok"]:
                 lines.append(f"   {field}: got {s[field]['pred']!r}, expected {s[field]['gold']!r}")
     return "\n".join(lines)

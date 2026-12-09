@@ -9,12 +9,8 @@ from evaluation import gold, metrics, scoring
 from evaluation.__main__ import main
 from evaluation.scoring import aggregate, prf, score_record
 
-EXPECTED = {"purpose": "To manage the branch cash operations.",
-            "responsibilities": ["Raise issues to the supervisor",
-                                 "Prepare the monthly exception report in a timely manner"],
-            "qualifications": ["Bachelor's degree in commerce"],
-            "skills": ["Good command of English and Arabic"],
-            "min_yoe": None, "max_yoe": None, "education_level": "bachelor"}
+EXPECTED = {"skills": ["Python", "Power BI", "English", "Arabic"], "certifications": ["CFA"],
+            "min_yoe": 2, "max_yoe": 4, "education_level": "bachelor"}
 
 
 # ── scoring (pure) ──
@@ -26,32 +22,32 @@ def test_prf_basics():
 
 def test_identical_records_are_perfect():
     s = score_record(EXPECTED, EXPECTED)
-    assert s["perfect"] and s["purpose"]["tp"] == 1
+    assert s["perfect"] and s["skills"]["tp"] == 4
 
 
-def test_markers_case_and_spacing_do_not_count_as_errors():
-    pred = dict(EXPECTED, responsibilities=["1. raise  issues to the supervisor",
-                                            "• PREPARE the monthly exception report in a timely manner"])
+def test_case_and_spacing_do_not_count_as_errors():
+    pred = dict(EXPECTED, skills=["python", "POWER   BI", "English", "arabic"])
     assert score_record(pred, EXPECTED)["perfect"]
 
 
 def test_missing_and_extra_items_are_reported():
-    pred = dict(EXPECTED, skills=["Good command of English and Arabic", "Excel"],
-                qualifications=[])
+    pred = dict(EXPECTED, skills=EXPECTED["skills"] + ["Excel"], certifications=[])
     s = score_record(pred, EXPECTED)
     assert s["skills"]["extra"] == ["excel"] and s["skills"]["fp"] == 1
-    assert s["qualifications"]["missing"] == ["bachelor's degree in commerce"] and s["qualifications"]["fn"] == 1
+    assert s["certifications"]["missing"] == ["cfa"] and s["certifications"]["fn"] == 1
     assert not s["perfect"]
 
 
+def test_old_format_gold_records_do_not_crash():
+    old = {"purpose": "x", "responsibilities": ["a"], "qualifications": ["b"], "skills": ["Python"],
+           "min_yoe": None, "max_yoe": None, "education_level": None}      # no "certifications" key
+    assert score_record(EXPECTED, old)["certifications"]["fp"] == 1
+
+
 def test_exact_fields_compare_none_and_values():
-    pred = dict(EXPECTED, min_yoe=2, education_level=None)
+    pred = dict(EXPECTED, min_yoe=3, education_level=None)
     s = score_record(pred, EXPECTED)
     assert not s["min_yoe"]["ok"] and not s["education_level"]["ok"] and s["max_yoe"]["ok"]
-
-
-def test_an_absent_purpose_matches_an_absent_purpose():
-    assert score_record(dict(EXPECTED, purpose=None), dict(EXPECTED, purpose=""))["purpose"]["fn"] == 0
 
 
 def test_aggregate_micro_averages_and_counts_perfect_postings():
@@ -97,18 +93,17 @@ def test_health_reports_rates_coverage_and_failures(committing_db):
     assert h["description_found_rate"] == 0.75
     assert h["extraction_success_rate"] == pytest.approx(2 / 3)
     assert (h["jobs"], h["reused"], h["llm_extractions"], h["reuse_rate"]) == (2, 1, 1, 0.5)
-    assert h["field_coverage"]["purpose"] == 1.0 and h["field_coverage"]["education_level"] == 1.0
-    assert h["field_coverage"]["min_yoe"] == 0.0
+    assert h["field_coverage"]["skills"] == 1.0 and h["field_coverage"]["education_level"] == 1.0
+    assert h["field_coverage"]["min_yoe"] == 1.0
     assert h["failure_reasons"][0] == ("ValueError: no JSON object in the reply", 1)
-    assert h["stale_prompt_version"] == 0 and h["stale_derived_version"] == 0
+    assert h["stale_prompt_version"] == 0
     assert "extraction success" in metrics.format_health({"cib": h})
 
 
 def test_health_flags_a_mentioned_value_that_was_left_empty(committing_db):
     build_pipeline_state(committing_db)
     cur = committing_db.cursor()
-    cur.execute("UPDATE jobs SET qualifications = %s::jsonb, min_yoe = NULL WHERE raw_job_id = 1",
-                (json.dumps(["3 years of relevant work"]),))
+    cur.execute("UPDATE jobs SET min_yoe = NULL WHERE raw_job_id = 1")   # the posting text says "2-4 years"
     committing_db.commit()
     miss = metrics.health(committing_db, "cib")["cib"]["possible_parser_misses"]
     assert miss["years_mentioned_but_min_yoe_null"] >= 1
@@ -139,7 +134,7 @@ def test_sample_prefills_unverified_records_from_originals_only(committing_db, g
     assert (added, total) == (1, 1)                   # B repeats A's text, so it is not sampled
     rec = gold.load_gold("cib")[0]
     assert rec["verified"] is False and rec["external_id"] == "A" and rec["posting"] == POSTING
-    assert rec["expected"]["purpose"] == "To manage the branch cash operations."
+    assert rec["expected"]["skills"] == GOOD["skills"] and rec["expected"]["certifications"] == ["CFA"]
     assert rec["expected"]["education_level"] == "bachelor"
 
 
@@ -192,12 +187,12 @@ def test_stored_extraction_scores_perfect_when_the_gold_agrees(committing_db, go
 def test_a_corrected_gold_answer_shows_up_as_an_error(committing_db, gold_dir):
     records = verified_gold(committing_db)
     records[0]["expected"]["min_yoe"] = 4                             # the human says the model's None is wrong
-    records[0]["expected"]["skills"].append("Excel")
+    records[0]["expected"]["skills"].append("Excel")     # 4 of the 5 expected skills were predicted
     gold.save_gold("cib", records)
     report, details, _ = gold.evaluate("cib", gold.predict_stored(committing_db, "cib", ["A"]))
-    assert report["fields"]["min_yoe"]["accuracy"] == 0.0 and report["fields"]["skills"]["recall"] == 0.5
+    assert report["fields"]["min_yoe"]["accuracy"] == 0.0 and report["fields"]["skills"]["recall"] == 0.8
     errors = gold.format_errors(details)
-    assert "MISSING excel" in errors and "min_yoe: got None, expected 4" in errors
+    assert "MISSING excel" in errors and "min_yoe: got 2, expected 4" in errors
 
 
 def test_a_gold_posting_with_no_extraction_counts_as_all_missed(committing_db, gold_dir):
@@ -210,7 +205,7 @@ def test_rerun_uses_the_current_prompt_on_the_gold_text_without_writing(committi
     records = verified_gold(committing_db)
     llm = FakeLLM()
     preds = gold.predict_rerun(gold.verified_only(records), "cib", llm)
-    assert llm.calls == 1 and "Compliance" in llm.systems[0]          # the registered CIB prompt was used
+    assert llm.calls == 1 and "bank CIB" in llm.systems[0]          # the registered CIB prompt was used
     report, _, _ = gold.evaluate("cib", preds, records)
     assert report["perfect_rate"] == 1.0
     cur = committing_db.cursor()

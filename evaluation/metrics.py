@@ -7,7 +7,6 @@ import re
 from collections import Counter
 
 from transformers.prompts import get_prompt, NoPromptError
-from transformers.qualifications import DERIVED_VERSION
 
 ATTEMPTED = ("extracted", "needs_review")
 
@@ -15,8 +14,7 @@ ATTEMPTED = ("extracted", "needs_review")
 _YEARS_WORD = re.compile(r"\byears?\b|\byrs?\b|سنوات|سنة|experience|خبرة", re.I)
 _DEGREE_WORD = re.compile(r"\bbachelor|\bmaster|\bdiploma|\bdegree\b|\bph\.?d|\bmba\b|بكالوريوس|ماجستير|دبلوم|دكتوراه", re.I)
 
-JOB_FIELDS = ["purpose", "responsibilities", "qualifications", "skills", "min_yoe", "max_yoe",
-              "education_level", "certifications"]
+JOB_FIELDS = ["skills", "min_yoe", "max_yoe", "education_level", "certifications"]
 
 
 def normalize_problem(problem):
@@ -36,28 +34,25 @@ def source_health(cur, source):
 
     cur.execute(
         "SELECT count(*), count(*) FILTER (WHERE duplicate_of IS NOT NULL), "
-        "count(*) FILTER (WHERE purpose IS NOT NULL AND purpose <> ''), "
-        "count(*) FILTER (WHERE jsonb_array_length(responsibilities) > 0), "
-        "count(*) FILTER (WHERE jsonb_array_length(qualifications) > 0), "
         "count(*) FILTER (WHERE jsonb_array_length(skills) > 0), "
         "count(min_yoe), count(max_yoe), count(education_level), "
         "count(*) FILTER (WHERE jsonb_array_length(certifications) > 0), "
-        "count(*) FILTER (WHERE prompt_version IS DISTINCT FROM %s), "
-        "count(*) FILTER (WHERE derived_version IS DISTINCT FROM %s) "
-        "FROM jobs WHERE source = %s", (_current_version(source), DERIVED_VERSION, source))
-    (n_jobs, reused, *filled, stale_prompt, stale_derived) = cur.fetchone()
+        "count(*) FILTER (WHERE prompt_version IS DISTINCT FROM %s) "
+        "FROM jobs WHERE source = %s", (_current_version(source), source))
+    (n_jobs, reused, *filled, stale_prompt) = cur.fetchone()
     coverage = {f: _rate(c, n_jobs) for f, c in zip(JOB_FIELDS, filled)}
 
     cur.execute("SELECT f.problems FROM extraction_failures f JOIN raw_jobs r ON r.id = f.raw_job_id "
                 "WHERE r.source = %s", (source,))
     reasons = Counter(normalize_problem(p) for (problems,) in cur.fetchall() for p in problems)
 
-    cur.execute("SELECT qualifications, min_yoe, education_level FROM jobs WHERE source = %s", (source,))
+    # the old qualification lines no longer exist, so look for the words in the posting text itself
+    cur.execute("SELECT r.description, j.min_yoe, j.education_level FROM jobs j JOIN raw_jobs r ON r.id = j.raw_job_id "
+                "WHERE j.source = %s", (source,))
     years_miss = degree_miss = 0
-    for quals, min_yoe, education in cur.fetchall():
-        text = " ".join(quals or [])
-        years_miss += min_yoe is None and bool(_YEARS_WORD.search(text))
-        degree_miss += education is None and bool(_DEGREE_WORD.search(text))
+    for text, min_yoe, education in cur.fetchall():
+        years_miss += min_yoe is None and bool(_YEARS_WORD.search(text or ""))
+        degree_miss += education is None and bool(_DEGREE_WORD.search(text or ""))
 
     attempted = sum(status.get(s, 0) for s in ATTEMPTED)
     return {
@@ -75,7 +70,6 @@ def source_health(cur, source):
         "field_coverage": coverage,
         "failure_reasons": reasons.most_common(10),
         "stale_prompt_version": stale_prompt,
-        "stale_derived_version": stale_derived,
         "possible_parser_misses": {"years_mentioned_but_min_yoe_null": years_miss,
                                    "degree_mentioned_but_education_null": degree_miss},
     }
@@ -120,9 +114,8 @@ def format_health(report):
         miss = h["possible_parser_misses"]
         out.append(f"possible parser misses years: {miss['years_mentioned_but_min_yoe_null']}   "
                    f"degree: {miss['degree_mentioned_but_education_null']}   (mentioned in the text, value still empty)")
-        if h["stale_prompt_version"] or h["stale_derived_version"]:
-            out.append(f"STALE                  {h['stale_prompt_version']} job(s) made with an older prompt, "
-                       f"{h['stale_derived_version']} with an older derived version")
+        if h["stale_prompt_version"]:
+            out.append(f"STALE                  {h['stale_prompt_version']} job(s) made with an older prompt")
         if h["failure_reasons"]:
             out.append("top failure reasons")
             out.extend(f"  {n:>3} x {reason}" for reason, n in h["failure_reasons"])
