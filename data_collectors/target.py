@@ -5,19 +5,15 @@ posting just stays queued ('complete'), so widening the rules later is enough to
 
 Rules, in order:
   1. a title that names a non-target job (data entry, data center, sales, recruiter, ...) -> not target, whatever else it says
-  2. the source's main category says tech (Forasna "IT and telecom", the first one listed) -> target
-     (Wuzzuf's "IT/Software Development" is NOT proof: "Studio Manager" and "Project Coordinator" carry it)
-  3. otherwise the title decides, by phrases and acronyms                      -> target or not
+  2. otherwise the title decides, by phrases and acronyms (English and Arabic)  -> target or not
      ("AI" counts only as a standalone word, so "AI-Powered ... Specialist" does not)
+  A source's tech category (Wuzzuf "IT/Software Development", Forasna "IT and telecom") is NOT proof:
+  "Studio Manager", "Project Coordinator" and graphic designers carry them. The category is only used
+  to tell "nothing to judge" (no title and no category) from "judged, not target".
 
 Edit the lists below to change what counts; the extractor re-applies them to every row on its next run.
 """
 import re
-
-# Source category tags that mean a tech role (compared case-insensitively, one category is enough).
-TECH_CATEGORIES = {
-    "تكنولوجيا معلومات واتصالات",            # Forasna: "IT and telecom"
-}
 
 # Titles with these are never target, even with a tech word in them ("Data Entry Clerk", "Software Sales").
 NOT_TARGET_RX = re.compile(
@@ -25,7 +21,9 @@ NOT_TARGET_RX = re.compile(
     r"|\bcall\s*cent(er|re)\b|telesales|\bcashier\b|\bdriver\b"
     r"|data\s*cent(er|re)"                   # data-center facilities roles are infrastructure/ops, not data roles
     r"|business\s+develop(er|ment)|digital\s+marketing|marketing\s+(manager|specialist)|paid\s+ads"
-    r"|متسلق",                                # "tower climber"; full phrases only, so "Marketing Data Analyst" stays target
+    r"|متسلق"                                 # "tower climber"; full phrases only, so "Marketing Data Analyst" stays target
+    r"|content\s+creator|video\s+editor|graphic\s+design|creative\s+designer"   # creative roles (graphic design covers designer)
+    r"|مطور\s+[اأإ]عمال",                     # "business developer" in Arabic; "مطور" alone would be a tech role
     re.I)
 
 # Words in a title that mean a data or tech role.
@@ -45,7 +43,12 @@ TARGET_RX = re.compile(
     # ERP / enterprise packages
     r"|\bsap\b.*\b(consultant|developer|abap|basis|functional|technical|analyst)\b|oracle|odoo|\berp\b|dynamics\s*365|\bd365\b|crm\s+administrator|as400|\bibmi\b|teamcenter"
     # architects / leads / presales
-    r"|solution\s+architect|application\s+(architect|support|security)|technical\s+lead|pre-?sales\s+engineer",
+    r"|solution\s+architect|application\s+(architect|support|security)|technical\s+lead|pre-?sales\s+engineer"
+    # lowercase "it" is allowed only in these exact phrases (IT_ROLE_RX handles the uppercase forms)
+    r"|(?<![\w-])it\s+(specialist|support|help\s*desk)\b"
+    # Arabic (Forasna titles): full phrases only
+    r"|مبرمج|برمج[ةه]|مطور\s+برمجيات|دعم\s+فني|(مهندس|فني)\s+شبكات|نظم\s+و?معلومات"
+    r"|تكنولوجيا\s+المعلومات|[أا]من\s+المعلومات|(محلل|تحليل)\s+بيانات|قواعد\s+(ال)?بيانات",
     re.I)
 
 # Uppercase "IT" + a role word ("IT Support Specialist"). Case-sensitive so the English word "it" never matches,
@@ -63,6 +66,4 @@ def is_target(title, category=None):
         return None
     if NOT_TARGET_RX.search(title):
         return False
-    if categories and categories[0] in TECH_CATEGORIES:   # shortcut: assumes the first category is the main one
-        return True
     return bool(TARGET_RX.search(title) or IT_ROLE_RX.search(title))

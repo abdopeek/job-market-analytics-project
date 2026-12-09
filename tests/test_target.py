@@ -33,8 +33,30 @@ def test_other_titles_are_not_target(title):
     assert is_target(title) is False
 
 
-def test_forasna_tech_category_makes_a_vague_title_target():
-    assert is_target("Specialist", "تكنولوجيا معلومات واتصالات; مبيعات") is True
+def test_forasna_tech_category_is_no_longer_proof():
+    assert is_target("Specialist", "تكنولوجيا معلومات واتصالات; مبيعات") is False
+    assert is_target("مصمم جرافيك", "تكنولوجيا معلومات واتصالات") is False
+    assert is_target("مبرمج", "تكنولوجيا معلومات واتصالات") is True       # the title still counts
+
+
+@pytest.mark.parametrize("title", [
+    "مبرمج", "مبرمج UIUX", "برمجه-AI Agents & Automation", "برمجة تطبيقات",
+    "it specialist - مسئول دعم فني", "Senior it specialist-مسؤول اول دعم فني", "it support", "it help desk",
+    "مسئول دعم فني - IT / في شركة ...", "اخصائى نظم ومعلومات (IT)", "دعم فني من المنزل",
+    "مطور برمجيات", "مهندس شبكات", "أخصائي تكنولوجيا المعلومات", "مسؤول أمن المعلومات", "محلل بيانات",
+    "تحليل بيانات", "مسؤول قواعد بيانات", "اخصائي نظم معلومات",
+])
+def test_arabic_and_lowercase_it_tech_titles_are_target(title):
+    assert is_target(title) is True
+
+
+@pytest.mark.parametrize("title", [
+    "Content Creator", "Video Editor", "Motion Graphics & Video Editor", "Graphic Designer", "مصمم جرافيك - graphic designer",
+    "Creative Designer", "مطور اعمال", "مطور أعمال", "رسام هندسي", "مصمم كاد", "مصمم 3D",
+    "فنيين صيانة لاب وموبيل", "فني تركيب أنظمة كاشير", "Is it a good fit",
+])
+def test_creative_and_non_tech_arabic_titles_are_not_target(title):
+    assert is_target(title) is False
 
 
 def test_wuzzuf_it_category_is_no_longer_proof():

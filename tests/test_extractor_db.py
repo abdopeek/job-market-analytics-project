@@ -355,12 +355,12 @@ def test_run_classifies_rows_that_were_never_classified(committing_db):
     assert dict(ex.run(conn=committing_db, call=FakeLLM())) == {"extracted": 1}
 
 
-def test_a_category_or_rule_change_reclassifies_existing_rows(committing_db, monkeypatch):
+def test_a_title_change_reclassifies_existing_rows(committing_db, monkeypatch):
     rid = add_raw(committing_db, "A", title="Studio Manager")
     cur = committing_db.cursor()
     assert ex.classify_targets(cur) == 0              # add_raw already stored False
-    cur.execute("UPDATE raw_jobs SET category = 'تكنولوجيا معلومات واتصالات' WHERE id = %s", (rid,))
-    assert ex.classify_targets(cur) == 1              # the source's category now says tech
+    cur.execute("UPDATE raw_jobs SET title = 'Data Analyst' WHERE id = %s", (rid,))
+    assert ex.classify_targets(cur) == 1              # the title now says tech
     cur.execute("SELECT is_target FROM raw_jobs WHERE id = %s", (rid,))
     assert cur.fetchone()[0] is True
     assert ex.classify_targets(cur) == 0              # nothing changed: nothing written

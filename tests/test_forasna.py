@@ -46,8 +46,8 @@ def test_standard_posting_fields():
 def test_it_category_and_target_filter():
     job = new_collector().build_job("449860", "u", stored("it_programmer.html"))
     assert job.category == IT_CATEGORY
-    assert is_target("وظيفة غامضة", job.category) is True
-    assert is_target(job.title, "قيادة وتوصيل") is False
+    assert is_target("وظيفة غامضة", job.category) is False   # the category alone is no longer proof
+    assert is_target(job.title, job.category) is True
     support = new_collector().build_job("449838", "u", stored("it_support.html"))
     assert support.category == IT_CATEGORY and support.parse_status == COMPLETE
 
