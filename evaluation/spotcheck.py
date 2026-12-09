@@ -260,6 +260,8 @@ def rerun_rows(conn, marked, call, max_spend, exclude=(), emit=None):
                 if hasattr(call, "usages"):             # only after the commit succeeded
                     call.usages.clear()
             counts[status] += 1
+            if parsed and parsed.get("years_from_box"):
+                counts["years_from_box"] += 1           # extra count, shown with the other counts
             row = {"raw_job_id": m["raw_job_id"], "source": m["source"], "title": m["title"],
                    "correct": m.get("correct", ""), "notes": m.get("notes", ""),
                    "old_min_yoe": m.get("min_yoe", ""), "old_max_yoe": m.get("max_yoe", ""),

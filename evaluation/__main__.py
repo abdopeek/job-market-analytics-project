@@ -86,7 +86,7 @@ def main(argv=None):
             rows, counts, usage = spotcheck.rerun_rows(conn, spotcheck.read_rows(args.file), make_llm(),
                                                        args.max_spend, exclude, emit)
         print(f"{len(rows)} posting(s) run: {counts['extracted']} extracted, {counts['needs_review']} needs_review, "
-              f"{counts['error']} error; cost ${usage['cost']:.4f}; wrote {args.out}")
+              f"{counts['error']} error, {counts['years_from_box']} years from site box; cost ${usage['cost']:.4f}; wrote {args.out}")
         return 0
 
     if args.command == "spotcheck":

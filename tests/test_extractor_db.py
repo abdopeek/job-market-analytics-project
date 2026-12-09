@@ -550,3 +550,12 @@ def test_same_text_is_reused_only_when_the_job_details_box_is_identical_too(comm
     assert dict(ex.run(conn=committing_db, call=llm)) == {"extracted": 2} and llm.calls == 2
     add_raw(committing_db, "C", fields={"education": "Diploma"})               # same text + same box as B
     assert dict(ex.run(conn=committing_db, call=llm)) == {"reused": 1} and llm.calls == 2
+
+
+def test_run_counts_rows_whose_years_came_from_the_site_box(committing_db):
+    rid = add_raw(committing_db, "W", source="wuzzuf", fields={"experience_min": 3, "experience_max": 5})
+    counts = ex.run(conn=committing_db, call=FakeLLM(dict(GOOD, min_yoe=None, max_yoe=None)))
+    assert counts["extracted"] == 1 and counts["years_from_box"] == 1
+    cur = committing_db.cursor()
+    cur.execute("SELECT min_yoe, max_yoe FROM jobs WHERE raw_job_id = %s", (rid,))
+    assert cur.fetchone() == (3, 5)

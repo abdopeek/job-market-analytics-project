@@ -205,3 +205,31 @@ def test_a_source_without_a_prompt_is_refused_not_given_another_sources_prompt()
 def test_skill_matching_is_by_whole_word_for_ascii_only(item, text, ok):
     _, problems = ex.validate(dict(GOOD, skills=[item], certifications=[]), text)
     assert (problems == []) is ok
+
+
+# ── G2 round 3: fragment stoplist and years from the site box ──
+def test_fragment_skills_are_dropped_but_longer_phrases_are_kept():
+    posting = "We need web, functional and manual skills: Web Development, manual testing, functional testing, Python."
+    out = dict(GOOD, certifications=[], skills=["web", "Functional", "manual", "Web Development", "manual testing",
+                             "functional testing", "Python"])
+    parsed, problems = ex.validate(out, posting)
+    assert problems == [] and parsed["skills"] == ["Web Development", "manual testing", "functional testing", "Python"]
+
+
+NO_YEARS = dict(GOOD, min_yoe=None, max_yoe=None)
+
+
+@pytest.mark.parametrize("box, model, expected", [
+    ({"experience_min": 3, "experience_max": 5}, NO_YEARS, (3, 5)),
+    ({"experience_min": 3, "experience_max": None}, NO_YEARS, (3, None)),
+    ({"experience_min": None, "experience_max": 2}, NO_YEARS, (0, 2)),                  # "up to 2" = 0-2
+    ({"experience_min": 3, "experience_max": 5}, dict(GOOD, min_yoe=2, max_yoe=None), (2, None)),   # model wins
+    (None, NO_YEARS, (None, None)),
+    ({"experience_min": 50, "experience_max": None}, NO_YEARS, (None, None)),           # out of range
+    ({"experience_min": "3", "experience_max": None}, NO_YEARS, (None, None)),          # not an int
+    ({"experience": "سنتان-5 سنوات خبرة"}, NO_YEARS, (None, None)),                     # Forasna text: not parsed
+])
+def test_years_fall_back_to_the_site_box_only_when_the_model_found_none(box, model, expected):
+    parsed, status, _ = ex.process(POSTING, "wuzzuf", scripted(model), box)
+    assert status == ex.DONE_STATUS and (parsed["min_yoe"], parsed["max_yoe"]) == expected
+    assert bool(parsed.get("years_from_box")) == (expected != (model["min_yoe"], model["max_yoe"]))

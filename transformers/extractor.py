@@ -85,7 +85,10 @@ MAX_YEARS = 40
 # Single generic words are never a skill. G2 round 2: generic Wuzzuf keyword tags kept slipping into skills
 # despite the prompt, so validate() drops exact matches (case-insensitive) as a safety net.
 GENERIC_SKILLS = {"development", "design", "engineering", "management", "product", "planning", "sales",
-                  "business", "marketing", "operations", "technology"}
+                  "business", "marketing", "operations", "technology",
+                  # G2 round 3: single words cut out of a sentence ("web", "manual" from "manual testing")
+                  "web", "functional", "manual", "backend", "frontend", "integration", "configuration",
+                  "resourcing", "timelines", "sanity"}
 MIN_POSTING_CHARS = 30      # shorter than this is not a posting; no model call
 
 
@@ -171,6 +174,27 @@ def validate(out, source_text):
     return parsed, problems
 
 
+def fill_years_from_box(parsed, source_fields):
+    """If the model found no years at all, copy them from the site's box (Wuzzuf integer keys).
+    Marks parsed["years_from_box"] = True so callers can count fills; save_job only writes named keys.
+    shortcut: Forasna box is text, not parsed; parse it if Forasna rows show the same gap."""
+    if parsed["min_yoe"] is not None or parsed["max_yoe"] is not None:
+        return                                           # never override what the model extracted
+    lo, hi = (source_fields or {}).get("experience_min"), (source_fields or {}).get("experience_max")
+    if lo is None and hi is None:
+        return
+    # the box is scraped data: only plain ints in the same 0-MAX_YEARS range validate() allows
+    if any(v is not None and (isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= MAX_YEARS)
+           for v in (lo, hi)):
+        return
+    if lo is None:                                       # "up to N" means 0-N
+        lo = 0
+    if hi is not None and lo > hi:                       # sanity: keep min <= max
+        return
+    parsed["min_yoe"], parsed["max_yoe"], parsed["years_from_box"] = lo, hi, True
+    log.info("years from site box: min %s, max %s", lo, hi)
+
+
 def process(raw, source, call, source_fields=None, title=None):
     """Label one posting. Returns (parsed, status, problems). Never touches the database."""
     posting = clean_posting(raw)
@@ -203,6 +227,7 @@ def process(raw, source, call, source_fields=None, title=None):
             parsed, problems = None, [f"{type(e).__name__}: {e}"]   # never an "API error"
 
         if not problems:
+            fill_years_from_box(parsed, source_fields)
             return parsed, DONE_STATUS, []
     return parsed, REVIEW_STATUS, problems      # after the last attempt, not inside the loop
 
@@ -485,7 +510,7 @@ def extract_one(cur, job_id, desc, content_hash, copied, call, source_fields=Non
         save_job(cur, job_id, copied, parsed, version, content_hash)
         clear_failure(cur, job_id)
         set_raw_status(cur, job_id, DONE_STATUS)
-        return DONE_STATUS, None
+        return DONE_STATUS, "years_from_box" if parsed.get("years_from_box") else None
     save_failure(cur, job_id, problems, version)    # needs_review: nothing goes into the final table
     set_raw_status(cur, job_id, REVIEW_STATUS)
     return REVIEW_STATUS, problems
@@ -515,7 +540,7 @@ def run(limit=None, source=None, conn=None, call=None, max_spend=RUN_SPEND_CAP):
             log.warning("%d queued %s posting(s) skipped: no prompt registered for %r in transformers/prompts.py",
                         n, src, src)
 
-    counts, errors_in_a_row, seen = Counter(), 0, set()
+    counts, errors_in_a_row, seen, filled = Counter(), 0, set(), 0
     usage = Counter()           # LLM usage of this run, counted only once it is committed
     try:
         while not limit or len(seen) < limit:
@@ -558,10 +583,15 @@ def run(limit=None, source=None, conn=None, call=None, max_spend=RUN_SPEND_CAP):
                 continue
             errors_in_a_row = 0
             counts[status] += 1
+            if detail == "years_from_box":           # kept out of counts until the end: it is not a status
+                filled += 1
             log.info("%d/%d job %s: %s", sum(counts.values()), total, job_id, status)
     finally:                                         # also after Ctrl-C
         log_spend(cur, usage)
     cur.close()
+    if filled:
+        counts["years_from_box"] = filled
+        log.info("years filled from the site box: %d rows", filled)
     return counts
 
 
