@@ -356,10 +356,10 @@ def test_run_classifies_rows_that_were_never_classified(committing_db):
 
 
 def test_a_category_or_rule_change_reclassifies_existing_rows(committing_db, monkeypatch):
-    rid = add_raw(committing_db, "A", title="Odoo Implementer")
+    rid = add_raw(committing_db, "A", title="Studio Manager")
     cur = committing_db.cursor()
     assert ex.classify_targets(cur) == 0              # add_raw already stored False
-    cur.execute("UPDATE raw_jobs SET category = 'IT/Software Development' WHERE id = %s", (rid,))
+    cur.execute("UPDATE raw_jobs SET category = 'تكنولوجيا معلومات واتصالات' WHERE id = %s", (rid,))
     assert ex.classify_targets(cur) == 1              # the source's category now says tech
     cur.execute("SELECT is_target FROM raw_jobs WHERE id = %s", (rid,))
     assert cur.fetchone()[0] is True

@@ -33,14 +33,47 @@ def test_other_titles_are_not_target(title):
     assert is_target(title) is False
 
 
-def test_tech_category_makes_a_vague_title_target():
-    assert is_target("Odoo Implementer", "IT/Software Development") is True
-    assert is_target("Testing Engineer", "IT/Software Development; Quality; Engineering - Telecom/Technology") is True
+def test_forasna_tech_category_makes_a_vague_title_target():
+    assert is_target("Specialist", "تكنولوجيا معلومات واتصالات; مبيعات") is True
 
 
-def test_a_tech_category_listed_after_another_one_does_not_count_on_its_own():
-    assert is_target("Studio Manager", "Administration; IT/Software Development; Marketing/PR/Advertising") is False
+def test_wuzzuf_it_category_is_no_longer_proof():
+    assert is_target("Marketing Manager", "IT/Software Development") is False
+    assert is_target("Studio Manager", "IT/Software Development; Administration") is False
+    assert is_target("Project Coordinator", "IT/Software Development") is False
     assert is_target("Software Engineer", "Engineering - Other; IT/Software Development") is True   # title still counts
+
+
+@pytest.mark.parametrize("title", [
+    "Technical Customer Support Engineer", "Marketing Data Analyst", "AI Engineer", "Automotive Software Engineer", "Senior AI Developer",
+    "IT Support Specialist", "IT Help Desk", "IT Section Head", "IT Officer", "IT- WMS Applications supervisor",
+    "Middle Security Operations Center Engineer L2", "Senior QA Tester", "SAP Functional Consultant", "Odoo Implementer",
+    "QA Analyst", "Midlevel QC Engineer - Performance & Automation Testing Experience",
+    "SAP FICO Consultant", "Senior Associate SAP PS Consultant", "SAP Technical Development Consultant – ABAP",
+    "CCTV & Network Cabling Technician", "Penetration Tester",
+    "Testing Engineer", "Technical Support Specialist", "Senior Network & Systems Administrator",
+])
+def test_full_phrase_tech_titles_are_target(title):
+    assert is_target(title) is True
+
+
+@pytest.mark.parametrize("title", [
+    "Business Developer", "Business Development Manager", "Digital Marketing Specialist", "Marketing Manager",
+    "Paid Ads Specialist", "متسلق أبراج اتصالات",
+    "AI-Powered Customer Experience & Digital Platform Specialist",   # AI inside a hyphenated compound
+    "Marketing Lead (AI-assisted)", "Email Marketing", "Maintenance Supervisor",
+    "Is it a good fit specialist",           # lowercase "it" is the English word
+    "IT Internal Auditor", "IT RISK SENIOR OFFICER", "IT BUSINESS PARTNERS HEAD", "SENIOR INTERNAL AUDITOR (IT)",
+    "IT Sales Account Manager", "IT Account Manager", "IT Promoter",
+    "AI Digital Marketing & Paid Ads Specialist",
+    "Construction QC Engineer", "QA Supervisor (FMCG)", "QA Compliance Officer",   # QA/QC outside software
+    "Placement Tester ( Ex. English Instructor)",
+    "Accountant (SAP User only)", "أمين مخزن (يشترط خبرة SAP)", "SAP Back-office Coordinator",
+    "مراقب كاميرات cctv",                    # camera-watch guard
+    "مسؤول مبيعات (برنامج ERP)",             # Arabic "sales"
+])
+def test_blocked_or_unproven_titles_are_not_target(title):
+    assert is_target(title) is False
 
 
 def test_non_target_title_wins_over_a_tech_category():
