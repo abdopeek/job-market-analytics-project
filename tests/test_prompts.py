@@ -26,15 +26,15 @@ def test_unknown_source_names_the_registered_ones():
 
 
 # if the CIB text changes, bump its version (otherwise old rows would be reused as if made with the new prompt)
-PINNED_CIB_V2_SHA256 = "e4575af63427508e3fbb6ead12b9de2ba4679e449e969c9413c7f2f7c9e50249"
+PINNED_CIB_V3_SHA256 = "b302f92daff17c3455561b9e3131ac35f0ef904a5158e5320de80b1bcd0b7ac4"
 
 
 def test_cib_prompt_text_is_pinned_to_its_version():
     prompt = get_prompt("cib")
-    if prompt.version == "v2":
+    if prompt.version == "v3":
         digest = hashlib.sha256(prompt.system().encode("utf-8")).hexdigest()
-        assert digest == PINNED_CIB_V2_SHA256, "CIB prompt text changed but its version is still v2: bump the version"
+        assert digest == PINNED_CIB_V3_SHA256, "CIB prompt text changed but its version is still v3: bump the version"
 
 
 def test_versions_were_bumped_for_the_redesign():
-    assert [get_prompt(s).version for s in ("cib", "wuzzuf", "forasna")] == ["v2", "v3", "v2"]
+    assert [get_prompt(s).version for s in ("cib", "wuzzuf", "forasna")] == ["v3", "v4", "v3"]
