@@ -94,7 +94,10 @@ def make_row(rec):
             "raw_excerpt": excerpt, "correct": "", "notes": ""}
 
 
-def sample_rows(conn, n=50, seed=1):
+def sample_rows(conn, n=50, seed=1, is_live=None):
+    """n postings, proportional over (source, language). is_live(row) -> bool, if given, is asked for
+    each candidate in random order and postings whose page is gone are skipped (the group then draws
+    the next one), so the owner can check every row on the site."""
     groups = defaultdict(list)
     for rec in population(conn):
         row = make_row(rec)
@@ -102,8 +105,42 @@ def sample_rows(conn, n=50, seed=1):
     rng = random.Random(seed)               # fixed seed: same data = same sample
     picked = []
     for g, k in sorted(allocate({g: len(v) for g, v in groups.items()}, n).items()):
-        picked += rng.sample(groups[g], k)
+        candidates = rng.sample(groups[g], len(groups[g]))      # the whole group, shuffled
+        if is_live is None:
+            picked += candidates[:k]
+            continue
+        taken = 0
+        for row in candidates:
+            if taken == k:
+                break
+            if is_live(row):
+                picked.append(row)
+                taken += 1
     return sorted(picked, key=lambda r: r["raw_job_id"])
+
+
+def page_is_live(row):
+    """Does the posting's page still show the job? One GET through the source's collector (its delay
+    and headers). CIB: the page still has a description; Wuzzuf/Forasna: no redirect to another id and
+    the JobPosting block is still there. A failed fetch counts as gone."""
+    from data_collectors import forasna, taleo, wuzzuf
+    from data_collectors.http import HttpError
+    from data_collectors.registry import get_collector
+
+    if row["source"] not in _COLLECTORS:
+        _COLLECTORS[row["source"]] = get_collector(row["source"])
+    collector = _COLLECTORS[row["source"]]
+    try:
+        resp = collector.http.request("GET", row["url"])
+    except HttpError:
+        return False
+    if row["source"] == "cib":
+        return taleo.parse_description(resp.text) is not None
+    site = wuzzuf if row["source"] == "wuzzuf" else forasna
+    return site.posting_id(resp.url) == site.posting_id(row["url"]) and site.find_job_posting(resp.text) is not None
+
+
+_COLLECTORS = {}                           # one collector (and HTTP session) per source for a whole draw
 
 
 def read_rows(path):

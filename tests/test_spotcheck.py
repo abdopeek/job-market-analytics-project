@@ -75,6 +75,39 @@ def test_sample_only_uses_current_prompt_version(db):
     assert [r["raw_job_id"] for r in spotcheck.sample_rows(db, 50)] == [current]
 
 
+def test_sample_skips_dead_pages_and_draws_the_next_one(db):
+    dead = add_job(db, 1)
+    alive = [add_job(db, i) for i in (2, 3, 4)]
+    rows = spotcheck.sample_rows(db, 2, is_live=lambda r: r["raw_job_id"] != dead)
+    assert len(rows) == 2 and all(r["raw_job_id"] in alive for r in rows)
+
+
+class _Resp:
+    def __init__(self, url, text):
+        self.url, self.text = url, text
+
+
+class _Stub:
+    """Stands in for a collector: .http.request returns a canned response, no network."""
+    def __init__(self, resp):
+        self.http = self
+        self.resp = resp
+
+    def request(self, method, url):
+        return self.resp
+
+
+def test_page_is_live_rules_without_network(monkeypatch):
+    url = "https://wuzzuf.net/jobs/p/abc123-data-analyst"
+    page = '<script type="application/ld+json">{"@type": "JobPosting", "title": "x"}</script>'
+    monkeypatch.setitem(spotcheck._COLLECTORS, "wuzzuf", _Stub(_Resp(url, page)))
+    assert spotcheck.page_is_live({"source": "wuzzuf", "url": url})
+    monkeypatch.setitem(spotcheck._COLLECTORS, "wuzzuf", _Stub(_Resp("https://wuzzuf.net/jobs/p/zzz999-other", page)))
+    assert not spotcheck.page_is_live({"source": "wuzzuf", "url": url})       # redirected to another job
+    monkeypatch.setitem(spotcheck._COLLECTORS, "cib", _Stub(_Resp("u", "<html>job no longer available</html>")))
+    assert not spotcheck.page_is_live({"source": "cib", "url": "u"})          # CIB page without a description
+
+
 def test_csv_encoding_and_no_overwrite_guard(tmp_path):
     path = tmp_path / "s.csv"
     row = dict.fromkeys(spotcheck.COLUMNS, "")

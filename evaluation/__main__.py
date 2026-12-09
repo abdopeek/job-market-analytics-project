@@ -37,6 +37,7 @@ def main(argv=None):
     k = sub.add_parser("spotcheck", help="write a random sample of extracted postings to a CSV")
     k.add_argument("-n", type=int, default=50)
     k.add_argument("--seed", type=int, default=1)
+    k.add_argument("--no-url-check", action="store_true", help="do not fetch each page to skip taken-down postings")
     k.add_argument("--out", default=str(spotcheck.DEFAULT_FILE))
     k.add_argument("--force", action="store_true", help="overwrite a CSV that already has `correct` values")
 
@@ -89,7 +90,7 @@ def main(argv=None):
         return 0
 
     if args.command == "spotcheck":
-        rows = spotcheck.sample_rows(conn, args.n, args.seed)
+        rows = spotcheck.sample_rows(conn, args.n, args.seed, is_live=None if args.no_url_check else spotcheck.page_is_live)
         try:
             spotcheck.write_csv(rows, args.out, args.force)
         except FileExistsError as e:
