@@ -263,3 +263,60 @@ def test_ctrl_c_propagates_keeps_paid_usage_and_finished_rows(committing_db):
     cur = committing_db.cursor()
     cur.execute("SELECT raw_job_id FROM llm_usage")
     assert [r[0] for r in cur.fetchall()] == [a, b]             # both calls were paid, both saved
+
+
+# ───────── per-field accuracy ─────────
+def _marked(raw_id, correct, notes, skills="A | B"):
+    return {"raw_job_id": raw_id, "title": "t", "min_yoe": "1", "max_yoe": "", "education_level": "bachelor",
+            "certifications": "", "skills": skills, "correct": correct, "notes": notes}
+
+
+def test_non_skills_quotes_split_on_pipe_and_slash():
+    row = _marked("1", "x", '"selection" is a fragment; "assembly/inspection/testing" are tasks; "hardware | software" bad')
+    assert spotcheck.non_skills(row) == {"selection", "assembly", "inspection", "testing", "hardware", "software",
+                               "assembly/inspection/testing", "hardware | software"}
+
+
+def test_non_skills_ignores_tick_rows_and_uses_overrides():
+    assert spotcheck.non_skills(_marked("2", "✓", '"MSC" copied as written')) == set()
+    assert spotcheck.non_skills(_marked("5224", "x", "bare words")) == {"auth", "functions", "storage"}
+
+
+def test_skill_rows_prefill_and_first_row_only(tmp_path):
+    rows = spotcheck.skill_rows([_marked("1", "x", '"b" is a fragment'), _marked("2", "✓", "fine", skills="")])
+    assert [(r["skill"], r["is_skill"]) for r in rows] == [("A", 1), ("B", 0), ("", "")]   # case-insensitive match
+    assert rows[0]["marker_note"] == '"b" is a fragment' and rows[1]["marker_note"] == ""
+
+
+def test_write_review_files_refuses_edited_files(tmp_path):
+    marked = [_marked("1", "✓", "ok")]
+    s, f = tmp_path / "s.csv", tmp_path / "f.csv"
+    spotcheck.write_review_files(marked, s, f)
+    spotcheck.write_review_files(marked, s, f)                    # unchanged: fine
+    s.write_text(s.read_text(encoding="utf-8-sig") + "edit\n", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        spotcheck.write_review_files(marked, s, f)
+    spotcheck.write_review_files(marked, s, f, force=True)
+
+
+def test_score_fields_precision_recall_and_pass_fail(tmp_path):
+    marked = [_marked("1", "✓", "ok"), _marked("2", "x", '"B" bad', skills="A | B"), _marked("3", "✓", "", skills="")]
+    s, f = tmp_path / "s.csv", tmp_path / "f.csv"
+    spotcheck.write_review_files(marked, s, f)
+    text = f.read_text(encoding="utf-8-sig").replace("1,1,1,1\n", "0,1,1,1\n", 1)   # one wrong min_yoe
+    f.write_text(text, encoding="utf-8")
+    lines = s.read_text(encoding="utf-8-sig").splitlines()
+    lines[-1] = lines[-1][:-len(",,")] + ",C | D,"       # posting 3 (no skills) missed two skills
+    s.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    sc = spotcheck.score_fields(f, s)
+    assert sc["min_yoe"] == (2, 3) and sc["max_yoe"] == (3, 3)
+    assert sc["skills precision"] == (3, 4)             # A, B, A real; B (posting 2) not
+    assert sc["skills recall"] == (3, 5)                # 3 real + 2 missed
+    out = spotcheck.format_fields(sc).splitlines()
+    assert out[0].endswith("FAIL") and out[1].endswith("PASS")
+    assert "75.0%  FAIL" in out[4] and not out[5].endswith(("PASS", "FAIL"))
+
+
+def test_override_replaces_parsed_quotes():
+    row = _marked("4819", "x", 'bare "Testing" duplicates "cable testing"')
+    assert spotcheck.non_skills(row) == {"testing"}

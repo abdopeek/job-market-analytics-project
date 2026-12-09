@@ -5,6 +5,8 @@
     python -m evaluation score  --source cib [--rerun]       # accuracy against the verified gold postings
     python -m evaluation spotcheck [-n 50] [--force]         # random postings to docs/spot_check.csv for hand checking
     python -m evaluation spotcheck-score [--file F] [--previous A.csv,B.csv]  # accuracy from the filled `correct` column
+    python -m evaluation spotcheck-fields-files [--force]     # per-field review CSVs from docs/spot_check_round3.csv
+    python -m evaluation spotcheck-score --fields             # per-field accuracy from those CSVs
     python -m evaluation spotcheck-rerun [--max-spend 0.10]  # current prompt on the marked postings -> docs/spot_check_rerun.csv
 """
 import argparse
@@ -45,6 +47,13 @@ def main(argv=None):
     ks.add_argument("--file", default=str(spotcheck.DEFAULT_FILE))
     ks.add_argument("--previous", default="", help="comma-separated earlier spot-check CSVs: also score fresh vs overlap rows")
 
+    ks.add_argument("--fields", action="store_true", help="per-field accuracy from the fields and skills review files")
+    ks.add_argument("--skills", default=str(spotcheck.SKILLS_FILE))
+
+    kf = sub.add_parser("spotcheck-fields-files", help="write the per-field review CSVs from the marked spot-check CSV")
+    kf.add_argument("--file", default=str(spotcheck.DEFAULT_FILE.with_name("spot_check_round3.csv")))
+    kf.add_argument("--force", action="store_true", help="overwrite review files that differ")
+
     kr = sub.add_parser("spotcheck-rerun", help="re-extract the marked spot-check postings with the current prompt (costs money, saves nothing)")
     kr.add_argument("--file", default=str(spotcheck.DEFAULT_FILE))
     kr.add_argument("--out", default=str(spotcheck.RERUN_FILE))
@@ -53,6 +62,22 @@ def main(argv=None):
     kr.add_argument("--force", action="store_true", help="overwrite --out")
 
     args = ap.parse_args(argv)
+    if args.command == "spotcheck-fields-files":
+        try:
+            spotcheck.write_review_files(spotcheck.read_rows(args.file), force=args.force)
+        except (OSError, ValueError) as e:
+            print(e)
+            return 1
+        print(f"wrote {spotcheck.SKILLS_FILE} and {spotcheck.FIELDS_FILE}")
+        return 0
+    if args.command == "spotcheck-score" and args.fields:
+        try:
+            fields = args.file if args.file != str(spotcheck.DEFAULT_FILE) else str(spotcheck.FIELDS_FILE)
+            print(spotcheck.format_fields(spotcheck.score_fields(fields, args.skills)))
+        except (OSError, ValueError, KeyError) as e:
+            print(e)
+            return 1
+        return 0
     if args.command == "spotcheck-score":
         try:
             paths = [p.strip() for p in args.previous.split(",") if p.strip()]

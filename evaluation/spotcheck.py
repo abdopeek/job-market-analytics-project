@@ -146,6 +146,14 @@ _COLLECTORS = {}                           # one collector (and HTTP session) pe
 def read_rows(path):
     """Read the CSV even after Excel re-saved it: UTF-8 or cp1256 (Arabic ANSI), ',' or ';' separated.
     Raises ValueError if there is no `correct` column."""
+    rows = _read_dicts(path)
+    if rows is None or "correct" not in rows[0]:
+        raise ValueError(f"{path} has no `correct` column (was it re-saved with a different layout?)")
+    return rows[1:]
+
+
+def _read_dicts(path):
+    """[fieldnames-as-dict, row, row, ...] (the first item is {name: None} for the header) -- see read_rows."""
     raw = Path(path).read_bytes()
     try:
         text = raw.decode("utf-8-sig")
@@ -154,9 +162,8 @@ def read_rows(path):
     header = text.splitlines()[0] if text else ""
     delimiter = ";" if header.count(";") > header.count(",") else ","
     reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter)
-    if "correct" not in (reader.fieldnames or []):
-        raise ValueError(f"{path} has no `correct` column (was it re-saved with a different layout?)")
-    return list(reader)
+    rows = list(reader)
+    return [dict.fromkeys(reader.fieldnames or [])] + rows
 
 
 def has_marks(path):
@@ -306,3 +313,103 @@ def open_rerun(path, force=False):
     w.writeheader()
     f.flush()
     return f, w
+
+
+# ───────── per-field accuracy (G2): two review files made from the marked CSV, then scored ─────────
+SKILLS_FILE = DEFAULT_FILE.with_name("spot_check_round3_skills.csv")
+FIELDS_FILE = DEFAULT_FILE.with_name("spot_check_round3_fields.csv")
+SKILLS_COLUMNS = ["raw_job_id", "title", "skill", "is_skill", "missed_skills", "marker_note"]
+FIELD_NAMES = ["min_yoe", "max_yoe", "education_level", "certifications"]
+FIELDS_COLUMNS = ["raw_job_id", "title"] + FIELD_NAMES + [f"{n}_ok" for n in
+                                                          ["min_yoe", "max_yoe", "education", "certifications"]]
+TARGET = 0.90
+# For these x rows the note is not parsed: the override REPLACES the quotes (5224/5453 name the bad items
+# without quotes; in 4819 the quoted "cable testing" is a real skill, only bare "Testing" is bad).
+NOTE_OVERRIDES = {"4819": ["Testing"],
+                  "5224": ["Auth", "Functions", "Storage"],
+                  "5453": ["Software", "hardware", "Installation", "Maintenance", "Network"]}
+_QUOTED = re.compile(r'"([^"]+)"')
+
+
+def non_skills(row):
+    """Lower-cased items the marker called non-skills. Only x rows count: quotes in a tick row's note are
+    not complaints. A quote like "a | b" or "a/b" names several items, so it is split on | and /
+    (the whole quote is kept too, for real skills that contain a slash)."""
+    if (row.get("correct") or "").strip().lower() not in NO:
+        return set()
+    raw_id = str(row["raw_job_id"]).strip()
+    if raw_id in NOTE_OVERRIDES:
+        return {x.lower() for x in NOTE_OVERRIDES[raw_id]}
+    found = []
+    for quote in _QUOTED.findall(row.get("notes") or ""):
+        found += [quote] + re.split(r"[|/]", quote)
+    return {x.strip().lower() for x in found if x.strip()}
+
+
+def skill_rows(marked):
+    """One row per (posting, skill), in the order the skills appear. A posting with no skills gets one
+    empty-skill row, so the owner still has a place to write missed_skills."""
+    out = []
+    for r in marked:
+        bad = non_skills(r)
+        skills = [s.strip() for s in (r.get("skills") or "").split(" | ") if s.strip()] or [""]
+        for i, skill in enumerate(skills):
+            out.append({"raw_job_id": r["raw_job_id"], "title": r["title"], "skill": skill,
+                        "is_skill": "" if not skill else int(skill.lower() not in bad),
+                        "missed_skills": "",             # owner fills "A | B" on the first row
+                        "marker_note": r.get("notes", "") if i == 0 else ""})
+    return out
+
+
+def field_rows(marked):
+    return [{"raw_job_id": r["raw_job_id"], "title": r["title"], **{n: r[n] for n in FIELD_NAMES},
+             "min_yoe_ok": 1, "max_yoe_ok": 1, "education_ok": 1, "certifications_ok": 1} for r in marked]
+
+
+def _csv_text(rows, columns):
+    buf = io.StringIO(newline="")
+    w = csv.DictWriter(buf, fieldnames=columns)
+    w.writeheader()
+    w.writerows(rows)
+    return buf.getvalue()
+
+
+def write_review_files(marked, skills_path=SKILLS_FILE, fields_path=FIELDS_FILE, force=False):
+    """Write both files. A file that already exists with different content (the owner's edits) is
+    never overwritten without force; identical content is rewritten harmlessly."""
+    todo = [(Path(skills_path), _csv_text(skill_rows(marked), SKILLS_COLUMNS)),
+            (Path(fields_path), _csv_text(field_rows(marked), FIELDS_COLUMNS))]
+    for path, text in todo:                     # check both first, so we never write just one
+        if path.exists() and not force and path.read_text(encoding="utf-8-sig") .splitlines() != text.splitlines():   # line ends differ on Windows
+            raise FileExistsError(f"{path} already exists and differs; use --force to overwrite")
+    for path, text in todo:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8-sig", newline="") as f:     # BOM so Excel shows Arabic
+            f.write(text)
+
+
+def score_fields(fields_path, skills_path):
+    """{field: (ok, rows)} for the four exact fields, plus 'precision' (real, listed) and
+    'recall' (real extracted, real extracted + missed)."""
+    out = {}
+    fields = _read_dicts(fields_path)[1:]
+    for name, col in zip(FIELD_NAMES, ["min_yoe_ok", "max_yoe_ok", "education_ok", "certifications_ok"]):
+        out[name] = (sum((r[col] or "").strip() == "1" for r in fields), len(fields))
+    listed = real = missed = 0
+    for r in _read_dicts(skills_path)[1:]:
+        if (r["skill"] or "").strip():
+            listed += 1
+            real += (r["is_skill"] or "").strip() == "1"
+        missed += len([m for m in (r.get("missed_skills") or "").split("|") if m.strip()])
+    out["skills precision"] = (real, listed)
+    out["skills recall"] = (real, real + missed)
+    return out
+
+
+def format_fields(scores):
+    lines = []
+    for name, (n, d) in scores.items():
+        pct = n / d if d else 0
+        verdict = "" if name == "skills recall" else ("  PASS" if pct >= TARGET else "  FAIL")   # recall: no target
+        lines.append(f"{name:<18} {n}/{d} = {pct:.1%}{verdict}")
+    return "\n".join(lines)
