@@ -72,7 +72,7 @@ def test_run_extracts_a_ready_row_with_cleaned_title_and_location(committing_db)
     counts = ex.run(conn=committing_db, call=llm)
     assert dict(counts) == {"extracted": 1} and llm.calls == 1
     title, location, skills, min_yoe, edu, dup, h, prompt, certs = job_row(committing_db, rid)
-    assert (title, location) == ("DATA ANALYST", "Gharbia")            # cleaned in jobs ...
+    assert (title, location) == ("DATA ANALYST - Tanta Branch", "Gharbia")            # cleaned in jobs ...
     assert skills == GOOD["skills"] and certs == ["CFA"] and min_yoe == 2 and edu == "bachelor" and dup is None
     assert h == content_hash(POSTING) and prompt == get_prompt("cib").version
     assert status_of(committing_db, rid) == ("extracted", None)

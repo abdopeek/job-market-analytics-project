@@ -5,11 +5,38 @@ raw_jobs keeps the text exactly as scraped; only the extracted `jobs` rows get t
 import re
 
 _SPACES = re.compile(r"\s+")
-# a hyphen with whitespace on at least one side separates the role from a branch/area/department
-# ("TELLER - Tanta Branch", "TELLER -Kafr El Dawwar"); "Sub-Clerk" and "Co-ordinator" are left alone
+# Title cleaning only strips a trailing "(...)" that is a tech-stack or format list, e.g.
+# "(Node.js / TypeScript / React)", "(Image & Video)". When unsure the text is KEPT (keeping loses nothing).
+# Dash suffixes are never stripped.
+_TRAILING_GROUP = re.compile(r"\s*\(([^()]*)\)\s*$")
+_ITEM_SPLIT = re.compile(r"\s*[/,&|–]\s*|\s+(?:and|or)\s+", re.I)
+_WORDS = re.compile(r"[a-z0-9.#+]+")
+# a list naming seniority or level describes the role, so it stays
+_SENIORITY = {"senior", "junior", "mid", "lead", "entry", "intern", "level", "principal", "staff", "head",
+              "sr", "jr"}
+# technology / format words with no ".x", "#" or "x+" to give them away (short on purpose)
+_TECH = {"react", "angular", "vue", "java", "python", "php", "flutter", "django", "laravel", "sql",
+         "postgresql", "nestjs", "typescript", "javascript", "aws", "azure", "sap", "oracle", "teamcenter",
+         "opcenter", "odoo", "image", "audio"}   # not "video"/"motion": they also name content roles
+# ".net", "node.js", "c#", "c++" look like tech; digits alone do not ("3D Designer", "B2+", "6th of October")
+_TECH_SHAPE = re.compile(r"\.[a-z]|#|[a-z]\+")
+# The old aggressive cleaning (dash and any parenthesis) lives on only for duplicate matching.
 _TITLE_SPLIT = re.compile(r"\s+-\s*|\s*-\s+")
 _TRAILING_PARENS = re.compile(r"\s*\([^)]*\)\s*$")
 _UNCLOSED_PAREN = re.compile(r"\s*\([^)]*$")   # the split can cut "(a - b)" in half
+
+
+def _is_tech_list(inside):
+    items = [i.strip().lower() for i in _ITEM_SPLIT.split(inside) if i.strip()]
+    words = [w for item in items for w in _WORDS.findall(item)]
+    if not words or any(w in _SENIORITY for w in words):
+        return False
+    return any(w in _TECH or _TECH_SHAPE.search(w) for w in words)
+
+
+def _strip_tech_list(title):
+    m = _TRAILING_GROUP.search(title)
+    return title[:m.start()] if m and _is_tech_list(m.group(1)) else title
 
 
 # Arabic governorate names -> the English spelling Wuzzuf and CIB use.
@@ -31,13 +58,20 @@ def _squash(text):
 
 
 def clean_title(title):
-    """'PAYROLL PERSONAL BANKER -Outsource - Location: X' -> 'PAYROLL PERSONAL BANKER'."""
+    """'Backend Engineer (Node.js / TypeScript)' -> 'Backend Engineer'; anything else is kept."""
     if not title:
         return None
     title = _squash(title)
-    title = _TITLE_SPLIT.split(title, maxsplit=1)[0]
-    title = _TRAILING_PARENS.sub("", title)
-    title = _UNCLOSED_PAREN.sub("", title)
+    return _squash(_strip_tech_list(title)) or title or None     # a title that is only a list stays as it was
+
+
+def title_for_matching(title):
+    """Aggressive title cleanup ONLY for duplicate detection, never stored:
+    'TELLER - Tanta Branch' -> 'TELLER'. Same posting on two sites differs in such suffixes."""
+    if not title:
+        return None
+    title = _TITLE_SPLIT.split(_squash(title), maxsplit=1)[0]
+    title = _UNCLOSED_PAREN.sub("", _TRAILING_PARENS.sub("", title))
     return _squash(title) or None
 
 

@@ -9,7 +9,7 @@ import re
 from collections import defaultdict
 from datetime import timedelta
 
-from transformers.cleaning import GOVERNORATES_AR, clean_cib_location, clean_title
+from transformers.cleaning import GOVERNORATES_AR, clean_cib_location, title_for_matching
 
 # Re-posts: if both rows have a date and they are further apart than this, they are different postings.
 MAX_DAYS_APART = 60
@@ -56,7 +56,7 @@ def normalise_location(location):
 
 def make_key(title, company, location):
     """title|company|governorate, or None when title or company is missing (too weak to match on)."""
-    t = _words(clean_title(title) or "")
+    t = _words(title_for_matching(title) or "")
     c = normalise_company(company)
     if not t or not c or c == "confidential":
         return None
