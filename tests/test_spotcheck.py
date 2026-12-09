@@ -1,9 +1,11 @@
 import csv
 
 import pytest
+from psycopg2.extras import Json
 
 from evaluation import spotcheck
 from evaluation.__main__ import main
+from transformers.prompts import PROMPTS
 
 
 def test_allocate_is_proportional_and_sums_to_n():
@@ -23,25 +25,38 @@ def test_language_rule():
     assert spotcheck.detect_language("") == "en"
 
 
-def test_join_reads_dict_items_with_and_without_subsection():
-    items = [{"text": "Run reports", "subsection": None}, {"text": "Audit", "subsection": "Risk"}, "plain"]
-    assert spotcheck._join(items) == "Run reports | Risk: Audit | plain"
+def test_join_plain_items():
+    assert spotcheck._join(["SQL", "Excel"]) == "SQL | Excel"
+    assert spotcheck._join(None) == ""
 
 
-def add_job(conn, i, source="cib", text="Data analyst role. Needs SQL.", cross=None, dup=None):
-    # parse_status 'extracted' like a finished row
+def test_site_fields_rendering():
+    f = spotcheck.site_fields
+    assert f({"experience_min": 3, "experience_max": 7, "education": "Bachelor's Degree",
+              "keywords": ["SQL", "Excel"]}) == ("3-7", "Bachelor's Degree", "SQL | Excel")
+    assert f({"experience_max": 3})[0] == "up to 3"
+    assert f({"experience_min": 5})[0] == "5+"
+    assert f({"experience_min": 0, "experience_max": 2})[0] == "0-2"
+    assert f(None) == ("", "", "") and f({"experience_min": None, "education": None}) == ("", "", "")
+    assert f({"experience": "3-10 سنوات خبرة", "education": "مؤهل عالي"}) == ("3-10 سنوات خبرة", "مؤهل عالي", "")
+
+
+def add_job(conn, i, source="cib", text="Data analyst role. Needs SQL.", cross=None, dup=None, version=None, fields=None):
+    # parse_status 'extracted' like a finished row; default prompt version = the source's current one
+    version = version or PROMPTS[source].version
     cur = conn.cursor()
     cur.execute("INSERT INTO raw_jobs (source, external_id, title, description, is_target, cross_source_dup_of, "
-                "parse_status) VALUES (%s, %s, 't', %s, true, %s, 'extracted') RETURNING id", (source, f"e{i}", text, cross))
+                "parse_status, source_fields) VALUES (%s, %s, 't', %s, true, %s, 'extracted', %s) RETURNING id",
+                (source, f"e{i}", text, cross, Json(fields) if fields else None))
     rid = cur.fetchone()[0]
-    cur.execute("INSERT INTO jobs (raw_job_id, source, title, skills, responsibilities, qualifications, "
-                "certifications, duplicate_of) VALUES (%s, %s, 'Analyst', '[\"SQL\",\"Excel\"]', '[\"a\",\"b\"]', "
-                "'[\"q\"]', '[]', %s)", (rid, source, dup))
+    cur.execute("INSERT INTO jobs (raw_job_id, source, title, skills, certifications, duplicate_of, prompt_version) "
+                "VALUES (%s, %s, 'Analyst', '[\"SQL\",\"Excel\"]', '[]', %s, %s)", (rid, source, dup, version))
     return rid
 
 
 def test_sample_excludes_duplicates_and_builds_rows(db):
-    keep = add_job(db, 1, text="Line one\nLine two")
+    keep = add_job(db, 1, text="Line one\nLine two", source="wuzzuf",
+                   fields={"experience_min": 3, "experience_max": 7, "keywords": ["SQL", "BI"]})
     add_job(db, 2, cross=keep)
     add_job(db, 3, dup=keep)
     requeued = add_job(db, 4)
@@ -50,7 +65,14 @@ def test_sample_excludes_duplicates_and_builds_rows(db):
     assert [r["raw_job_id"] for r in rows] == [keep]
     r = rows[0]
     assert r["raw_excerpt"] == "Line one / Line two" and r["skills"] == "SQL | Excel"
-    assert r["responsibilities_count"] == 2 and r["correct"] == "" and list(r) == spotcheck.COLUMNS
+    assert r["site_experience"] == "3-7" and r["site_keywords"] == "SQL | BI" and r["site_education"] == ""
+    assert r["correct"] == "" and list(r) == spotcheck.COLUMNS
+
+
+def test_sample_only_uses_current_prompt_version(db):
+    current = add_job(db, 1)
+    add_job(db, 2, version="v0-old")
+    assert [r["raw_job_id"] for r in spotcheck.sample_rows(db, 50)] == [current]
 
 
 def test_csv_encoding_and_no_overwrite_guard(tmp_path):

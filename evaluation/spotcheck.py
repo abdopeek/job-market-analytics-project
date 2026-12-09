@@ -10,10 +10,13 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+from transformers.prompts import PROMPTS
+
 DEFAULT_FILE = Path(__file__).resolve().parent.parent / "docs" / "spot_check.csv"
 COLUMNS = ["raw_job_id", "source", "language", "url", "title", "company", "location", "min_yoe", "max_yoe",
-           "education_level", "certifications", "skills", "responsibilities_count", "responsibilities_first3",
-           "qualifications_first3", "raw_excerpt", "correct", "notes"]
+           "education_level", "certifications", "skills", "site_experience", "site_education", "site_keywords",
+           "raw_excerpt", "correct", "notes"]
+EXCERPT_CHARS = 1500
 YES, NO = {"y", "yes", "1"}, {"n", "no", "0"}
 _ARABIC = re.compile(r"[\u0600-\u06FF]")
 _LETTER = re.compile(r"[^\W\d_]")
@@ -46,37 +49,49 @@ def allocate(sizes, n):
 
 
 def population(conn):
-    """Extracted target postings, minus cross-source duplicates and reused labels (they repeat another row)."""
+    """Extracted target postings, minus cross-source duplicates and reused labels (they repeat another row).
+    Only rows made with the source's CURRENT prompt version, so a new draw never mixes in old-design rows."""
     cur = conn.cursor()
     cur.execute(
         "SELECT j.raw_job_id, j.source, r.url, j.title, j.company, j.location, j.min_yoe, j.max_yoe, "
-        "j.education_level, j.certifications, j.skills, j.responsibilities, j.qualifications, r.description "
+        "j.education_level, j.certifications, j.skills, r.source_fields, r.description "
         "FROM jobs j JOIN raw_jobs r ON r.id = j.raw_job_id "
         "WHERE r.is_target AND r.parse_status = 'extracted' AND r.cross_source_dup_of IS NULL AND j.duplicate_of IS NULL "
-        "ORDER BY j.raw_job_id")
+        "AND (j.source, j.prompt_version) IN %s ORDER BY j.raw_job_id",
+        (tuple((p.source, p.version) for p in PROMPTS.values()),))
     return cur.fetchall()
 
 
 def _join(items, sep=" | "):
-    return sep.join(_item_text(i) for i in (items or []))
+    return sep.join(str(i) for i in (items or []))
 
 
-def _item_text(i):
-    # responsibilities are dicts like {"text": ..., "subsection": ...}; other lists hold plain strings
-    if isinstance(i, dict):
-        return f"{i['subsection']}: {i['text']}" if i.get("subsection") else i["text"]
-    return str(i)
+def site_fields(fields):
+    """(experience, education, keywords) as text from the site's job-details box; '' when missing.
+    Wuzzuf keeps experience_min/experience_max, Forasna keeps experience as text."""
+    fields = fields or {}
+    lo, hi = fields.get("experience_min"), fields.get("experience_max")
+    if lo is not None and hi is not None:
+        experience = f"{lo}-{hi}"
+    elif hi is not None:
+        experience = f"up to {hi}"
+    elif lo is not None:
+        experience = f"{lo}+"
+    else:
+        experience = fields.get("experience") or ""
+    return experience, fields.get("education") or "", _join(fields.get("keywords"))
 
 
 def make_row(rec):
     (raw_id, source, url, title, company, location, min_yoe, max_yoe, education, certs, skills,
-     resp, quals, description) = rec
-    excerpt = re.sub(r"\s*\n\s*", " / ", (description or "").strip())[:600]
+     source_fields, description) = rec
+    excerpt = re.sub(r"\s*\n\s*", " / ", (description or "").strip())[:EXCERPT_CHARS]
+    experience, site_education, keywords = site_fields(source_fields)
     return {"raw_job_id": raw_id, "source": source, "language": detect_language(description), "url": url,
             "title": title, "company": company, "location": location, "min_yoe": min_yoe, "max_yoe": max_yoe,
             "education_level": education, "certifications": _join(certs), "skills": _join(skills),
-            "responsibilities_count": len(resp or []), "responsibilities_first3": _join((resp or [])[:3]),
-            "qualifications_first3": _join((quals or [])[:3]), "raw_excerpt": excerpt, "correct": "", "notes": ""}
+            "site_experience": experience, "site_education": site_education, "site_keywords": keywords,
+            "raw_excerpt": excerpt, "correct": "", "notes": ""}
 
 
 def sample_rows(conn, n=50, seed=1):
