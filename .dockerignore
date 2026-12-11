@@ -1,0 +1,11 @@
+.venv
+.git
+.env
+logs
+cache
+__pycache__
+*.pyc
+.idea
+.claude
+CLAUDE.md
+main.py

@@ -43,7 +43,7 @@ def cost_usd(cache_hit, cache_miss, completion):
 
 
 def make_llm():
-    client = OpenAI(api_key="REMOVED_API_KEY",
+    client = OpenAI(api_key=os.environ.get("DEEPSEEK_API_KEY", "REMOVED_API_KEY"),
                     base_url="https://api.deepseek.com/", timeout=60, max_retries=3)
 
     def call(system, user):

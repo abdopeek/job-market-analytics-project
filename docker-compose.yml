@@ -1,0 +1,39 @@
+# First time: cp .env.example .env  and fill in the values (both services read .env).
+# Start everything:  docker compose up --build   (dashboard at http://localhost:8501)
+# Run the pipeline inside it:
+#   docker compose run --rm app python -m pipeline all
+# WARNING: that calls the DeepSeek API and costs money. Collect-only is free:
+#   docker compose run --rm app python -m pipeline collect --source cib
+services:
+  db:
+    image: postgres:16
+    env_file: .env          # POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # $$ stops compose substituting; the container shell reads the variables.
+      test: ["CMD-SHELL", "pg_isready -h localhost -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    env_file: .env
+    environment:
+      PGHOST: db            # overrides PGHOST from .env: the db service name
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./analytics/output:/app/analytics/output   # snapshots persist on the host
+    # Create/update tables and views (both idempotent), then start the dashboard.
+    command: >
+      sh -c "python -m database.migrate &&
+             python -m analytics.setup &&
+             streamlit run dashboard/app.py --server.address 0.0.0.0"
+
+volumes:
+  pgdata:

@@ -1,3 +1,5 @@
+import os
+
 import psycopg2
 
 _connection = None
@@ -14,9 +16,11 @@ def get_connection():
     if _connection is None or _connection.closed:
         print("creating db connection")
         _connection = psycopg2.connect(
-            host="localhost",
-            database="job_market",
-            user="postgres",
-            password="REMOVED_PASSWORD"
+            # Docker sets these PG* variables; the defaults keep local runs unchanged.
+            host=os.environ.get("PGHOST", "localhost"),
+            port=os.environ.get("PGPORT", "5432"),
+            database=os.environ.get("PGDATABASE", "job_market"),
+            user=os.environ.get("PGUSER", "postgres"),
+            password=os.environ.get("PGPASSWORD", "REMOVED_PASSWORD"),
         )
     return _connection
