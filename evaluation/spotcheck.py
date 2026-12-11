@@ -388,22 +388,41 @@ def write_review_files(marked, skills_path=SKILLS_FILE, fields_path=FIELDS_FILE,
             f.write(text)
 
 
-def score_fields(fields_path, skills_path):
+def score_fields(fields_path, skills_path, current=None):
     """{field: (ok, rows)} for the four exact fields, plus 'precision' (real, listed) and
-    'recall' (real extracted, real extracted + missed)."""
+    'recall' (real extracted, real extracted + missed). current ({raw_job_id: set of lower-case skills now
+    stored}) scores only the items post-processing kept; None scores every item as marked. A posting
+    with no jobs row counts all its items as removed."""
     out = {}
     fields = _read_dicts(fields_path)[1:]
     for name, col in zip(FIELD_NAMES, ["min_yoe_ok", "max_yoe_ok", "education_ok", "certifications_ok"]):
         out[name] = (sum((r[col] or "").strip() == "1" for r in fields), len(fields))
     listed = real = missed = 0
     for r in _read_dicts(skills_path)[1:]:
-        if (r["skill"] or "").strip():
+        kept = current is None or (r["skill"] or "").strip().lower() in current.get(r["raw_job_id"], set())
+        if (r["skill"] or "").strip() and not kept and (r["is_skill"] or "").strip() == "1" \
+                and not is_language(r["skill"]):
+            missed += 1              # a real skill post-processing removed is a recall loss (languages are not skills)
+        if (r["skill"] or "").strip() and kept:
             listed += 1
             real += (r["is_skill"] or "").strip() == "1"
         missed += len([m for m in (r.get("missed_skills") or "").split("|") if m.strip()])
     out["skills precision"] = (real, listed)
     out["skills recall"] = (real, real + missed)
     return out
+
+
+def is_language(item):
+    """True if post-processing moves this item to jobs.languages (owner: languages are not skills)."""
+    from transformers.extractor import LANGUAGES, language_names, squash
+    return squash(item) in LANGUAGES or bool(language_names(item))
+
+
+def current_skills(conn, ids):
+    """{raw_job_id (str): set of lower-case skills in jobs.skills now} for the given rows."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT raw_job_id, skills FROM jobs WHERE raw_job_id = ANY(%s)", ([int(i) for i in ids],))
+        return {str(i): {x.strip().lower() for x in sk or []} for i, sk in cur.fetchall()}
 
 
 def format_fields(scores):

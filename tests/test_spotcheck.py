@@ -315,8 +315,19 @@ def test_score_fields_precision_recall_and_pass_fail(tmp_path):
     out = spotcheck.format_fields(sc).splitlines()
     assert out[0].endswith("FAIL") and out[1].endswith("PASS")
     assert "75.0%  FAIL" in out[4] and not out[5].endswith(("PASS", "FAIL"))
+    # after post-processing removed B from posting 2, only the kept items count
+    cleaned = spotcheck.score_fields(f, s, current={"1": {"a"}, "2": {"a"}, "3": set()})
+    assert cleaned["skills precision"] == (2, 2)
+    assert cleaned["skills recall"] == (2, 5)           # posting 1's real "B" was removed: 2 hand-missed + 1
+    lost = spotcheck.score_fields(f, s, current={"1": set(), "2": {"a"}, "3": set()})
+    assert lost["skills recall"] == (1, 5)              # posting 1 lost both real skills: 2 hand-missed + 2
 
 
 def test_override_replaces_parsed_quotes():
     row = _marked("4819", "x", 'bare "Testing" duplicates "cable testing"')
     assert spotcheck.non_skills(row) == {"testing"}
+
+
+def test_is_language_matches_post_processing():
+    assert spotcheck.is_language("English") and spotcheck.is_language("Good command of English and Arabic languages")
+    assert not spotcheck.is_language("teaching Arabic") and not spotcheck.is_language("Python")

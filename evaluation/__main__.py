@@ -6,7 +6,7 @@
     python -m evaluation spotcheck [-n 50] [--force]         # random postings to docs/spot_check.csv for hand checking
     python -m evaluation spotcheck-score [--file F] [--previous A.csv,B.csv]  # accuracy from the filled `correct` column
     python -m evaluation spotcheck-fields-files [--force]     # per-field review CSVs from docs/spot_check_round3.csv
-    python -m evaluation spotcheck-score --fields             # per-field accuracy from those CSVs
+    python -m evaluation spotcheck-score --fields [--cleaned] # per-field accuracy from those CSVs (--cleaned: stored skills now)
     python -m evaluation spotcheck-rerun [--max-spend 0.10]  # current prompt on the marked postings -> docs/spot_check_rerun.csv
 """
 import argparse
@@ -49,6 +49,7 @@ def main(argv=None):
 
     ks.add_argument("--fields", action="store_true", help="per-field accuracy from the fields and skills review files")
     ks.add_argument("--skills", default=str(spotcheck.SKILLS_FILE))
+    ks.add_argument("--cleaned", action="store_true", help="skills: score only items still in jobs.skills after post-processing")
 
     kf = sub.add_parser("spotcheck-fields-files", help="write the per-field review CSVs from the marked spot-check CSV")
     kf.add_argument("--file", default=str(spotcheck.DEFAULT_FILE.with_name("spot_check_round3.csv")))
@@ -73,7 +74,12 @@ def main(argv=None):
     if args.command == "spotcheck-score" and args.fields:
         try:
             fields = args.file if args.file != str(spotcheck.DEFAULT_FILE) else str(spotcheck.FIELDS_FILE)
-            print(spotcheck.format_fields(spotcheck.score_fields(fields, args.skills)))
+            current = None
+            if args.cleaned:
+                from database.connection import get_connection
+                ids = {r["raw_job_id"] for r in spotcheck._read_dicts(args.skills)[1:]}
+                current = spotcheck.current_skills(get_connection(), ids)
+            print(spotcheck.format_fields(spotcheck.score_fields(fields, args.skills, current)))
         except (OSError, ValueError, KeyError) as e:
             print(e)
             return 1
