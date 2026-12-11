@@ -19,11 +19,11 @@
 الصلاحيات,Access Permissions,1
 صلاحيات الوصول,Access Permissions,1
 أساسيات برامج Adobe,Adobe,1
-التصميم المتقدم,Advanced Design,1
+التصميم المتقدم,Advanced Design (generic),1
 المعادلات المتقدمة,Advanced Excel Formulas,1
 مكافحة الفيروسات,Antivirus,1
 التطبيقات,Applications (generic),1
-العربية,Arabic,1
+العربية,Arabic (language),1
 قراءة المخططات المعمارية,Architectural Drawings,1
 الرسومات المنفذة (As-Built),As-Built Drawings,1
 الأنظمة السمعية والبصرية,Audio-Visual Systems,1
@@ -33,11 +33,11 @@
 كاميرات المراقبة,CCTV,1
 كاميرات المراقبة (CCTV),CCTV,1
 مخططات مسارات الكابلات,Cable Route Drawings,1
-كول سنتر,Call Center,1
+كول سنتر,"Call Center (domain, not a skill)",1
 الكتالوجات,Catalog Design,1
 الحروف البارزة والمضيئة,Channel Letters,1
 الكلادينج,Cladding,1
-الألوان,Color Theory,1
+الألوان,Colors (generic),1
 الحاسب الآلي,Computer Literacy (generic),1
 صيانة أجهزة الحاسب والمعدات التقنية,Computer Maintenance,1
 التفكير الإبداعي,Creative Thinking (soft skill),1
@@ -45,7 +45,7 @@
 التعريفات,Device Drivers,1
 أنظمة التيار الخفيف (ELV),ELV Systems,1
 البريد الإلكتروني,Email,1
-اللغة الإنجليزية,English,1
+اللغة الإنجليزية,English (language),1
 برنامج الأكسل,Excel,1
 مشاركة الملفات,File Sharing,1
 الفليكس,Flex Printing,1
@@ -89,15 +89,15 @@
 تطوير الأنظمة والتطبيقات,Software Development,1
 تثبيت وتحديث أنظمة التشغيل والبرامج والتطبيقات,Software Installation,1
 الكابلات المهيكلة,Structured Cabling,1
-توثيق الأعطال والإجراءات الفنية,Technical Documentation,1
-الإنجليزية التقنية,Technical English,1
+توثيق الأعطال والإجراءات الفنية,"Technical Documentation (task, not a skill)",1
+الإنجليزية التقنية,Technical English (language),1
 دعم فني,Technical Support,1
 تشخيص المشكلات المتعلقة بالأجهزة والبرامج والشبكات,Troubleshooting,1
 نظام المستخدمين,User Management,1
 إدارة حسابات المستخدمين والصلاحيات,User Management,1
-تدريب المستخدمين,User Training,1
+تدريب المستخدمين,"User Training (task, not a skill)",1
 تصميم المفاهيم البصرية,Visual Concept Design,1
 تطوير الهوية البصرية,Visual Identity Design,1
 هوية الشركات,Visual Identity Design,1
-المحادثات الصوتية,Voice Chat,1
-منصة الويب,Web Platform,1
+المحادثات الصوتية,Voice Calls / VoIP,1
+منصة الويب,Web Platform (generic),1
