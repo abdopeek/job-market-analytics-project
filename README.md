@@ -70,6 +70,26 @@ docker compose run --rm app python -m pipeline collect --source cib
 The Docker files are written but **not yet built on the author's machine**, so expect to fix small things.
 Do not push the built image anywhere before the keys are rotated: it contains the current built-in key.
 
+## Scheduled runs
+
+`python -m scheduled_run` does everything unattended: collect all sources, extract new postings, refresh the analytics views, and save this month's snapshot (CSVs in `analytics/output/<month>/`). It logs to `logs/pipeline.log` and exits non-zero if any step failed (the other steps still run). It is safe to repeat: postings already extracted are never sent to the model again, and the snapshot only replaces the current month.
+
+**Each run can cost DeepSeek money.** Spend per run is capped by `--max-spend` (default `$0.25`, e.g. `python -m scheduled_run --max-spend 0.10`); the extractor stops taking new postings once the cap is reached and the rest wait for the next run. Tokens and cumulative spend are logged on every run.
+
+Windows Task Scheduler (weekly, Mondays 09:00; run once in a normal terminal from the repo folder, then check Task Scheduler):
+
+```
+schtasks /Create /TN "JobMarketPipeline" /SC WEEKLY /D MON /ST 09:00 /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\full\path\to\job-market-analytics-project\scripts\scheduled_run.ps1"
+```
+
+If the path contains spaces, wrap it in escaped quotes inside /TR (`-File \"C:\my path\scripts\scheduled_run.ps1\"`). By default the task runs only while you are logged on; to run it when logged off add `/RU <user> /RP <password>` or set "Run whether user is logged on or not" in the Task Scheduler UI. Test it with `schtasks /Run /TN "JobMarketPipeline"` (this really runs the pipeline), remove it with `schtasks /Delete /TN "JobMarketPipeline" /F`. Because every run re-snapshots the current month, the last weekly run of a month leaves that month's final numbers. The PC must be on and PostgreSQL running at that time.
+
+Linux/macOS cron (`crontab -e`, Mondays 09:00):
+
+```
+0 9 * * 1 /bin/sh /full/path/to/job-market-analytics-project/scripts/scheduled_run.sh
+```
+
 ## Key results
 
 Snapshot **2026-12**: **305** tech/data postings (Wuzzuf 260, CIB 27, Forasna 18). Numbers come from
