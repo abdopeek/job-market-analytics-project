@@ -1,0 +1,131 @@
+﻿role_family,rank,skill,postings,share_of_family_pct
+Cybersecurity,1,firewalls,10,35.7
+Cybersecurity,2,ISO 27001,10,35.7
+Cybersecurity,3,incident response,7,25.0
+Cybersecurity,4,cybersecurity,6,21.4
+Cybersecurity,5,OWASP,6,21.4
+Cybersecurity,6,Risk Management,6,21.4
+Cybersecurity,7,security architecture,5,17.9
+Cybersecurity,8,Security Risk assessments,5,17.9
+Cybersecurity,9,vulnerability management,5,17.9
+Cybersecurity,10,Bash,4,14.3
+Data & Analytics,1,SQL,8,66.7
+Data & Analytics,2,Power BI,7,58.3
+Data & Analytics,3,Excel,6,50.0
+Data & Analytics,4,Python,5,41.7
+Data & Analytics,5,Tableau,5,41.7
+Data & Analytics,6,Data Analysis,3,25.0
+Data & Analytics,7,statistical analysis,3,25.0
+Data & Analytics,8,Dashboards,2,16.7
+Data & Analytics,9,data modeling,2,16.7
+Data & Analytics,10,data visualization,2,16.7
+Data Engineering & Databases,1,SQL,8,57.1
+Data Engineering & Databases,2,Python,6,42.9
+Data Engineering & Databases,3,MongoDB,5,35.7
+Data Engineering & Databases,4,CI/CD,4,28.6
+Data Engineering & Databases,5,data governance,3,21.4
+Data Engineering & Databases,6,Data Warehouse,3,21.4
+Data Engineering & Databases,7,Databricks,3,21.4
+Data Engineering & Databases,8,dbt,3,21.4
+Data Engineering & Databases,9,Docker,3,21.4
+Data Engineering & Databases,10,DynamoDB,3,21.4
+Data Science & AI/ML,1,Python,12,66.7
+Data Science & AI/ML,2,machine learning,9,50.0
+Data Science & AI/ML,3,CI/CD,6,33.3
+Data Science & AI/ML,4,Docker,6,33.3
+Data Science & AI/ML,5,PyTorch,6,33.3
+Data Science & AI/ML,6,API,5,27.8
+Data Science & AI/ML,7,prompt engineering,5,27.8
+Data Science & AI/ML,8,TensorFlow,5,27.8
+Data Science & AI/ML,9,vector databases,5,27.8
+Data Science & AI/ML,10,Excel,4,22.2
+DevOps & Cloud,1,CI/CD,7,87.5
+DevOps & Cloud,2,AWS,5,62.5
+DevOps & Cloud,3,Bash,5,62.5
+DevOps & Cloud,4,Git,5,62.5
+DevOps & Cloud,5,GitHub Actions,5,62.5
+DevOps & Cloud,6,Jenkins,5,62.5
+DevOps & Cloud,7,Kubernetes,5,62.5
+DevOps & Cloud,8,Python,5,62.5
+DevOps & Cloud,9,Terraform,5,62.5
+DevOps & Cloud,10,Azure,4,50.0
+ERP & Business Applications,1,Accounting,9,25.0
+ERP & Business Applications,2,ERP,9,25.0
+ERP & Business Applications,3,Inventory,9,25.0
+ERP & Business Applications,4,data migration,7,19.4
+ERP & Business Applications,5,Odoo,7,19.4
+ERP & Business Applications,6,PL/SQL,7,19.4
+ERP & Business Applications,7,SQL,7,19.4
+ERP & Business Applications,8,Troubleshooting,7,19.4
+ERP & Business Applications,9,interfaces,5,13.9
+ERP & Business Applications,10,Supply Chain,5,13.9
+IT Support & Help Desk,1,Technical Support,32,47.8
+IT Support & Help Desk,2,Printers,18,26.9
+IT Support & Help Desk,3,Networking,17,25.4
+IT Support & Help Desk,4,Active Directory,16,23.9
+IT Support & Help Desk,5,Microsoft Office,15,22.4
+IT Support & Help Desk,6,Operating Systems,14,20.9
+IT Support & Help Desk,7,Troubleshooting,13,19.4
+IT Support & Help Desk,8,Windows,13,19.4
+IT Support & Help Desk,9,LAN,11,16.4
+IT Support & Help Desk,10,Microsoft 365,11,16.4
+Networks & Infrastructure,1,LAN/WAN,4,50.0
+Networks & Infrastructure,2,switches,4,50.0
+Networks & Infrastructure,3,TCP/IP,4,50.0
+Networks & Infrastructure,4,VLANs,4,50.0
+Networks & Infrastructure,5,Cisco Routers,3,37.5
+Networks & Infrastructure,6,DHCP,3,37.5
+Networks & Infrastructure,7,DNS,3,37.5
+Networks & Infrastructure,8,Microsoft 365,3,37.5
+Networks & Infrastructure,9,Network Security,3,37.5
+Networks & Infrastructure,10,BGP,2,25.0
+Other tech,1,video editing,3,37.5
+Other tech,2,Figma,2,25.0
+Other tech,3,SQL,2,25.0
+Other tech,4,Application Support,1,12.5
+Other tech,5,business process analysis,1,12.5
+Other tech,6,Computer Vision,1,12.5
+Other tech,7,Data Classification,1,12.5
+Other tech,8,database,1,12.5
+Other tech,9,high-availability,1,12.5
+Other tech,10,incident management,1,12.5
+Presales & Solutions,1,Networking,3,27.3
+Presales & Solutions,2,RFPs,3,27.3
+Presales & Solutions,3,switching,3,27.3
+Presales & Solutions,4,access control,2,18.2
+Presales & Solutions,5,API,2,18.2
+Presales & Solutions,6,API design,2,18.2
+Presales & Solutions,7,CCTV,2,18.2
+Presales & Solutions,8,microservices,2,18.2
+Presales & Solutions,9,presales,2,18.2
+Presales & Solutions,10,routing,2,18.2
+"Product, Project & IT Management",1,disaster recovery,3,50.0
+"Product, Project & IT Management",2,IT Infrastructure,3,50.0
+"Product, Project & IT Management",3,Networking,3,50.0
+"Product, Project & IT Management",4,POS,3,50.0
+"Product, Project & IT Management",5,project management,3,50.0
+"Product, Project & IT Management",6,Agile,2,33.3
+"Product, Project & IT Management",7,business applications,2,33.3
+"Product, Project & IT Management",8,business continuity,2,33.3
+"Product, Project & IT Management",9,cybersecurity,2,33.3
+"Product, Project & IT Management",10,ERP,2,33.3
+QA & Testing,1,Postman,11,47.8
+QA & Testing,2,Cypress,9,39.1
+QA & Testing,3,Jira,9,39.1
+QA & Testing,4,Selenium,9,39.1
+QA & Testing,5,test cases,9,39.1
+QA & Testing,6,API testing,8,34.8
+QA & Testing,7,Playwright,8,34.8
+QA & Testing,8,SQL,8,34.8
+QA & Testing,9,Git,7,30.4
+QA & Testing,10,Agile,5,21.7
+Software Development,1,REST API,36,54.5
+Software Development,2,Git,31,47.0
+Software Development,3,CI/CD,22,33.3
+Software Development,4,JavaScript,21,31.8
+Software Development,5,React,21,31.8
+Software Development,6,TypeScript,18,27.3
+Software Development,7,Java,17,25.8
+Software Development,8,Docker,16,24.2
+Software Development,9,Node.js,16,24.2
+Software Development,10,SQL,16,24.2

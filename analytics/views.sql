@@ -1,4 +1,4 @@
--- Analytics layer (python -m analytics.setup). Safe to re-run: CREATE OR REPLACE VIEW only.
+-- Analytics layer (python -m analytics.setup). Safe to re-run: CREATE OR REPLACE VIEW and CREATE TABLE IF NOT EXISTS only.
 --
 -- analytics_jobs = one row per posting we can analyse, with a role_family guessed from the title.
 --
@@ -107,3 +107,14 @@ SELECT DISTINCT m.raw_job_id, m.role_family, m.source, s.name AS skill
 FROM mapped m
 JOIN spellings s ON s.key = m.key AND s.rnk = 1
 WHERE m.key <> '';
+
+-- One row per result row of each query per month, frozen by python -m analytics.snapshot.
+-- data = the row as JSON {column: value}, so queries with different columns share one table.
+CREATE TABLE IF NOT EXISTS analytics_snapshots (
+  month    TEXT        NOT NULL,   -- 'YYYY-MM'
+  query    TEXT        NOT NULL,   -- query file name, e.g. '01_top_role_families'
+  row_no   INT         NOT NULL,   -- position in the query result (1 = first row)
+  data     JSONB       NOT NULL,
+  taken_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (month, query, row_no)
+);
