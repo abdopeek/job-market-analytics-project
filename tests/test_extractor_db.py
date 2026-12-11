@@ -73,7 +73,7 @@ def test_run_extracts_a_ready_row_with_cleaned_title_and_location(committing_db)
     assert dict(counts) == {"extracted": 1} and llm.calls == 1
     title, location, skills, min_yoe, edu, dup, h, prompt, certs = job_row(committing_db, rid)
     assert (title, location) == ("DATA ANALYST - Tanta Branch", "Gharbia")            # cleaned in jobs ...
-    assert skills == GOOD["skills"] and certs == ["CFA"] and min_yoe == 2 and edu == "bachelor" and dup is None
+    assert skills == ["Python", "Power BI"] and certs == ["CFA"] and min_yoe == 2 and edu == "bachelor" and dup is None
     assert h == content_hash(POSTING) and prompt == get_prompt("cib").version
     assert status_of(committing_db, rid) == ("extracted", None)
     cur = committing_db.cursor()
@@ -559,3 +559,46 @@ def test_run_counts_rows_whose_years_came_from_the_site_box(committing_db):
     cur = committing_db.cursor()
     cur.execute("SELECT min_yoe, max_yoe FROM jobs WHERE raw_job_id = %s", (rid,))
     assert cur.fetchone() == (3, 5)
+
+
+# ── stored-rows post-processing and the new columns ──
+def jobs_row(conn, raw_id):
+    cur = conn.cursor()
+    cur.execute("SELECT skills, skills_raw, languages FROM jobs WHERE raw_job_id = %s", (raw_id,))
+    return cur.fetchone()
+
+
+def add_old_job(conn, external_id, skills):
+    """A jobs row as the old code left it: skills only, skills_raw/languages NULL."""
+    raw_id = add_raw(conn, external_id, status="extracted")
+    cur = conn.cursor()
+    cur.execute("INSERT INTO jobs (raw_job_id, source, skills) VALUES (%s, 'cib', %s::jsonb)",
+                (raw_id, json.dumps(skills)))
+    conn.commit()
+    return raw_id
+
+
+def test_new_extraction_and_reuse_carry_skills_raw_and_languages(committing_db):
+    a, b = add_raw(committing_db, "A"), add_raw(committing_db, "B")
+    ex.run(conn=committing_db, call=FakeLLM())
+    expected = (["Python", "Power BI"], ["Python", "Power BI", "English", "Arabic"], ["English", "Arabic"])
+    assert jobs_row(committing_db, a) == expected and jobs_row(committing_db, b) == expected   # B is a reuse
+
+
+def test_postprocess_stored_sets_skills_raw_once_and_is_idempotent(committing_db):
+    original = ["Python", "Power BI", "English", "عربي", "bugs", "teaching Arabic"]
+    raw_id = add_old_job(committing_db, "A", original)
+    stats = ex.postprocess_stored(committing_db)
+    assert stats["examined"] == 1 and stats["updated"] == 1 and stats["moved_to_languages"] == 2
+    skills, raw, languages = jobs_row(committing_db, raw_id)
+    # "bugs" is dropped by a rule; the others are not in POSTING but the stored command does not re-check the text
+    assert raw == original and languages == ["English", "عربي"]
+    assert "bugs" not in skills and "English" not in skills and "teaching Arabic" in skills
+    assert ex.postprocess_stored(committing_db)["updated"] == 0           # second run changes nothing
+    assert jobs_row(committing_db, raw_id) == (skills, original, languages)
+
+
+def test_postprocess_stored_dry_run_writes_nothing(committing_db):
+    raw_id = add_old_job(committing_db, "A", ["Python", "English"])
+    assert ex.postprocess_stored(committing_db, dry_run=True)["updated"] == 1
+    assert jobs_row(committing_db, raw_id) == (["Python", "English"], None, None)

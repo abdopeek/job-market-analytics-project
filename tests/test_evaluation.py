@@ -134,7 +134,7 @@ def test_sample_prefills_unverified_records_from_originals_only(committing_db, g
     assert (added, total) == (1, 1)                   # B repeats A's text, so it is not sampled
     rec = gold.load_gold("cib")[0]
     assert rec["verified"] is False and rec["external_id"] == "A" and rec["posting"] == POSTING
-    assert rec["expected"]["skills"] == GOOD["skills"] and rec["expected"]["certifications"] == ["CFA"]
+    assert rec["expected"]["skills"] == ["Python", "Power BI"] and rec["expected"]["certifications"] == ["CFA"]
     assert rec["expected"]["education_level"] == "bachelor"
 
 
@@ -187,10 +187,10 @@ def test_stored_extraction_scores_perfect_when_the_gold_agrees(committing_db, go
 def test_a_corrected_gold_answer_shows_up_as_an_error(committing_db, gold_dir):
     records = verified_gold(committing_db)
     records[0]["expected"]["min_yoe"] = 4                             # the human says the model's None is wrong
-    records[0]["expected"]["skills"].append("Excel")     # 4 of the 5 expected skills were predicted
+    records[0]["expected"]["skills"].append("Excel")     # 2 of the 3 expected skills were predicted
     gold.save_gold("cib", records)
     report, details, _ = gold.evaluate("cib", gold.predict_stored(committing_db, "cib", ["A"]))
-    assert report["fields"]["min_yoe"]["accuracy"] == 0.0 and report["fields"]["skills"]["recall"] == 0.8
+    assert report["fields"]["min_yoe"]["accuracy"] == 0.0 and report["fields"]["skills"]["recall"] == pytest.approx(2 / 3)
     errors = gold.format_errors(details)
     assert "MISSING excel" in errors and "min_yoe: got 2, expected 4" in errors
 

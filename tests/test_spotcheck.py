@@ -205,7 +205,7 @@ def test_rerun_rows_excludes_saves_usage_and_writes_nothing_else(committing_db):
     r = rows[0]
     assert r["new_status"] == "extracted" and r["correct"] == "n" and r["notes"] == "wrong yoe"
     assert r["old_min_yoe"] == "9" and r["old_skills"] == "Old" and r["site_experience"] == "2-4"
-    assert r["new_skills"] == spotcheck._join(GOOD["skills"]) and r["problems"] == ""
+    assert r["new_skills"] == spotcheck._join(["Python", "Power BI"]) and r["problems"] == ""
     # jobs / failures untouched, raw_jobs still 'complete', one usage row per call
     assert counts_in_db(committing_db) == (0, 0, "complete,complete,complete", 2)
 

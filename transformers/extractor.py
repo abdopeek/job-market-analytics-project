@@ -170,6 +170,46 @@ def filter_skills(items, source_text):
     return kept, dropped
 
 
+# Human languages are not skills: they go to jobs.languages. Whole item only (case-insensitive), so
+# "teaching Arabic", "Arabic typography" or "Large Language Models" stay skills.
+LANGUAGES = {squash(w) for w in (
+    "English", "Arabic", "French", "German", "English language", "Arabic language", "Modern Standard Arabic",
+    "Technical English", "Business English", "العربية", "اللغة العربية", "الإنجليزية", "الانجليزية",
+    "اللغة الإنجليزية", "اللغة الانجليزية", "الإنجليزية التقنية", "الفرنسية", "Italian", "Spanish",
+    "عربي", "انجليزي", "إنجليزي", "اللغه العربيه", "اللغه الانجليزيه")}
+# Older rows hold whole sentences such as "Good command of English and Arabic languages". An item that names
+# a language AND reads like a language requirement (command of, fluent, written/spoken, ...) is a language
+# requirement too: it moves to languages as the plain language names ("English", "Arabic").
+LANGUAGE_NAME = re.compile(r"\b(english|arabic|french|german|italian|spanish|russian|greek)\b", re.I)
+LANGUAGE_NEED = re.compile(r"command|fluen|proficien|\blanguages?\b|written|spoken|\boral\b|verbal|speaker|"
+                           r"\blevel\b|\bgood\b|\bstrong\b|excellent|\bbasics?\b|accents", re.I)
+
+
+def language_names(item):
+    """The language names in a language-requirement sentence, else [] (it stays a skill)."""
+    if not LANGUAGE_NEED.search(item):
+        return []
+    return [m.capitalize() for m in dict.fromkeys(x.lower() for x in LANGUAGE_NAME.findall(item))]
+
+
+def postprocess_skills(items, source_text):
+    """The one place skills are cleaned after the model: returns (skills, languages, dropped) where dropped is
+    [(item, rule)]. Languages are moved, not dropped; repeats (case-insensitive) are removed."""
+    skills, languages, dropped, seen = [], [], [], set()
+    for item in items:
+        k = squash(item)
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        names = [item.strip()] if k in LANGUAGES else language_names(item)
+        if names:
+            languages += [n for n in names if n.lower() not in {x.lower() for x in languages}]
+            continue
+        rule = skill_rule(item, source_text)
+        (dropped.append((item, rule)) if rule else skills.append(item.strip()))
+    return skills, languages, dropped
+
+
 def validate(out, source_text):
     """Check the model's JSON. Returns (parsed, problems); parsed is the clean 5-field dict.
     source_text is the posting plus the job-details text: every skill/certification must appear in it."""
@@ -204,12 +244,17 @@ def validate(out, source_text):
             if not k or k in seen:          # blank or repeated (case-insensitive): just drop it
                 continue
             seen.add(k)
-            rule = skill_rule(item, source_text) if key == "skills" else None
-            if rule:
-                log.info("dropping skill %r (%s)", item, rule)    # dropped, never a failure: a retry would cost money
-                continue
             clean.append(item.strip())
-        absent = [i for i in clean if not in_text(squash(i), haystack)]
+        if key == "skills":
+            parsed["skills_raw"] = clean    # the model's list before the rules and the language move
+            clean, languages, dropped = postprocess_skills(clean, source_text)
+            for item, rule in dropped:
+                log.info("dropping skill %r (%s)", item, rule)    # dropped, never a failure: a retry would cost money
+            parsed["languages"] = languages
+            checked = clean + languages     # a language must be in the text like any skill
+        else:
+            checked = clean
+        absent = [i for i in checked if not in_text(squash(i), haystack)]
         if absent:
             problems.append(f"{key} not found in the posting or job details: {absent}")
         parsed[key] = clean
@@ -294,13 +339,13 @@ RAW_COPY = {
 }
 
 FINAL_TABLE = "jobs"
-JSON_COLS = {"skills", "certifications"}   # the other old jsonb columns are left NULL for new rows
+JSON_COLS = {"skills", "skills_raw", "languages", "certifications"}   # the other old jsonb columns are left NULL for new rows
 
 CLAIMED_STATUS = "extracting"
 CLAIM_TIMEOUT_MINUTES = 30      # a claim older than this is a crashed run; its row goes back to the queue
 
 # what an identical posting can inherit from an already extracted one
-EXTRACTED_COLS = ["skills", "min_yoe", "max_yoe", "education_level", "certifications", "model"]
+EXTRACTED_COLS = ["skills", "skills_raw", "languages", "min_yoe", "max_yoe", "education_level", "certifications", "model"]
 
 
 def release_stale_claims(cur):
@@ -412,6 +457,8 @@ def save_job(cur, job_id, copied, parsed, prompt_version, content_hash=None):
         "raw_job_id": job_id,
         **copied,                                    # title, company, location, source, first_seen_at
         "skills": json.dumps(parsed["skills"], ensure_ascii=False),
+        "skills_raw": json.dumps(parsed["skills_raw"], ensure_ascii=False),
+        "languages": json.dumps(parsed["languages"], ensure_ascii=False),
         "min_yoe": parsed["min_yoe"],
         "max_yoe": parsed["max_yoe"],
         "education_level": parsed["education_level"],
@@ -428,7 +475,8 @@ def save_reused(cur, job_id, copied, reusable, prompt_version, content_hash):
     values = {"raw_job_id": job_id, **copied}
     for col in EXTRACTED_COLS:
         value = reusable[col]
-        values[col] = json.dumps(value, ensure_ascii=False) if col in JSON_COLS else value
+        # a NULL stays SQL NULL (json.dumps(None) would store the JSON value null)
+        values[col] = json.dumps(value, ensure_ascii=False) if col in JSON_COLS and value is not None else value
     values.update(prompt_version=prompt_version, content_hash=content_hash, duplicate_of=reusable["raw_job_id"])
     _upsert_job(cur, values)
 
@@ -666,6 +714,50 @@ def print_skill_filter_report(conn):
         print("   top:", ", ".join(f"{t} x{n}" for t, n in r["top"]))
 
 
+def postprocess_stored(conn, dry_run=False):
+    """Apply postprocess_skills() to every jobs row, with no LLM call. Per row: skills_raw is set to the
+    current skills only if it is still NULL (so the original list is never overwritten), then skills and
+    languages are recomputed from skills_raw. Idempotent; one transaction (rolled back on dry_run).
+    Undo: UPDATE jobs SET skills = skills_raw   (languages can be set back to NULL the same way).
+    Returns a Counter: examined, skills_changed, given_languages, updated, rule:<name>, moved_to_languages."""
+    cur = conn.cursor()
+    cur.execute(f"SELECT j.raw_job_id, j.skills, j.skills_raw, j.languages, r.description, r.source_fields "
+                f"FROM {FINAL_TABLE} j JOIN {RAW_TABLE} r ON r.{RAW_ID} = j.raw_job_id ORDER BY j.raw_job_id")
+    stats = Counter()
+    for job_id, skills, skills_raw, languages, description, source_fields in cur.fetchall():
+        stats["examined"] += 1
+        base = skills_raw if skills_raw is not None else skills
+        if base is None:
+            continue
+        # same source text as process(): posting plus the site's job-details box
+        source_text = clean_posting(description) + "\n" + details_text(source_fields)
+        new_skills, new_languages, dropped = postprocess_skills(base, source_text)
+        for _, rule in dropped:
+            stats["rule:" + rule] += 1
+        stats["moved_to_languages"] += len(new_languages)
+        stats["given_languages"] += bool(new_languages)
+        stats["skills_changed"] += new_skills != skills
+        if skills_raw is None or new_skills != skills or new_languages != languages:
+            stats["updated"] += 1
+            cur.execute(f"UPDATE {FINAL_TABLE} SET skills_raw = %s::jsonb, skills = %s::jsonb, languages = %s::jsonb "
+                        f"WHERE raw_job_id = %s",
+                        (json.dumps(base, ensure_ascii=False), json.dumps(new_skills, ensure_ascii=False),
+                         json.dumps(new_languages, ensure_ascii=False), job_id))
+    (conn.rollback if dry_run else conn.commit)()
+    return stats
+
+
+def print_postprocess_stats(stats, dry_run):
+    print(("DRY RUN (nothing written)" if dry_run else "APPLIED") + ":")
+    print(f"rows examined: {stats['examined']}")
+    print(f"rows written (skills_raw set or values changed): {stats['updated']}")
+    print(f"rows whose skills changed: {stats['skills_changed']}")
+    print(f"rows given languages: {stats['given_languages']}")
+    print(f"items moved to languages: {stats['moved_to_languages']}")
+    for key in sorted(k for k in stats if k.startswith("rule:")):
+        print(f"items removed by {key[5:]}: {stats[key]}")
+
+
 if __name__ == "__main__":
     import argparse
     from pathlib import Path
@@ -684,9 +776,14 @@ if __name__ == "__main__":
                     help="re-queue extracted target rows made by an older prompt version (re-extraction costs money)")
     ap.add_argument("--skill-filter-report", action="store_true",
                     help="dry run: count the stored skills the noise filter would remove (writes nothing)")
+    ap.add_argument("--postprocess-stored", action="store_true",
+                    help="apply the skill rules and language move to every stored jobs row (no LLM); add --dry-run to preview")
+    ap.add_argument("--dry-run", action="store_true", help="with --postprocess-stored: write nothing")
     args = ap.parse_args()
 
-    if args.skill_filter_report:
+    if args.postprocess_stored:
+        print_postprocess_stats(postprocess_stored(get_connection(), args.dry_run), args.dry_run)
+    elif args.skill_filter_report:
         print_skill_filter_report(get_connection())
     elif args.print_migration:
         print((Path(__file__).resolve().parent.parent / "database" / "schema.sql").read_text(encoding="utf-8"))

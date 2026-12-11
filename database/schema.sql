@@ -46,6 +46,8 @@ ALTER TABLE jobs
   ADD COLUMN IF NOT EXISTS responsibilities JSONB,
   ADD COLUMN IF NOT EXISTS qualifications   JSONB,
   ADD COLUMN IF NOT EXISTS skills           JSONB,
+  ADD COLUMN IF NOT EXISTS skills_raw       JSONB,   -- skills before post-processing (rows older than 2026-12-11: the list stored then)
+  ADD COLUMN IF NOT EXISTS languages        JSONB,   -- spoken languages moved out of skills
   ADD COLUMN IF NOT EXISTS min_yoe          INTEGER,
   ADD COLUMN IF NOT EXISTS max_yoe          INTEGER,
   ADD COLUMN IF NOT EXISTS education_level  TEXT,

@@ -59,7 +59,9 @@ def check(out, text=POSTING):
 
 def test_good_answer_has_no_problems():
     parsed, problems = check(GOOD)
-    assert problems == [] and parsed == GOOD
+    # English/Arabic move to languages; skills_raw keeps the model's full list
+    assert problems == [] and parsed["skills"] == ["Python", "Power BI"]
+    assert parsed["languages"] == ["English", "Arabic"] and parsed["skills_raw"] == GOOD["skills"]
 
 
 def test_skill_not_in_the_posting_is_a_problem():
@@ -141,7 +143,7 @@ def scripted(*replies):
 def test_process_success_first_try_and_sends_posting_plus_details():
     call = scripted(GOOD)
     parsed, status, problems = ex.process(POSTING, "wuzzuf", call, {"education": "Bachelor's Degree"})
-    assert status == ex.DONE_STATUS and problems == [] and parsed == GOOD and len(call.calls) == 1
+    assert status == ex.DONE_STATUS and problems == [] and parsed["skills"] == ["Python", "Power BI"] and parsed["languages"] == ["English", "Arabic"] and len(call.calls) == 1
     assert call.calls[0].startswith("Job Purpose:") and call.calls[0].endswith(
         "Job details from the site:\neducation: Bachelor's Degree")
 
@@ -274,3 +276,25 @@ def test_skill_filter_report_counts():
     rep = ex.skill_filter_report(rows)
     assert rep["cut_word"] == {"items": 2, "postings": 2, "top": [("bugs", 1), ("bug", 1)]}
     assert rep["fragment"]["items"] == 1 and rep["accounting_degree_only"]["postings"] == 1
+
+
+def test_languages_move_out_of_skills_whole_items_only():
+    items = ["Python", "english", "اللغة العربية", "الانجليزية", "Technical English", "ENGLISH",
+             "teaching Arabic", "Arabic typography", "Large Language Models", "query languages"]
+    skills, languages, dropped = ex.postprocess_skills(items, "")
+    assert languages == ["english", "اللغة العربية", "الانجليزية", "Technical English"]   # as written, no repeats
+    assert skills == ["Python", "teaching Arabic", "Arabic typography", "Large Language Models", "query languages"]
+    assert dropped == []
+
+
+def test_a_language_must_appear_in_the_text_like_any_skill():
+    _, problems = check(dict(GOOD, skills=["Python", "French"]))
+    assert "French" in problems[0]
+
+
+def test_language_requirement_sentences_become_language_names():
+    skills, languages, _ = ex.postprocess_skills(
+        ["English", "Good command of English and Arabic languages", "Very Good Command of French ( B1)",
+         "عربي", "English prompt-writing", "Arabic typography", "Large Language Models"], "")
+    assert languages == ["English", "Arabic", "French", "عربي"]     # no repeats across exact and sentence items
+    assert skills == ["English prompt-writing", "Arabic typography", "Large Language Models"]
