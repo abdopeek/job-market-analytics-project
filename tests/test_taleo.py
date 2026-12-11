@@ -108,8 +108,16 @@ def listing(items, total, size=2):
     return {"requisitionList": items, "pagingData": {"pageSize": size, "totalCount": total}}
 
 
-def collector(http):
-    return TaleoCollector("cib", "Test Bank", "example.taleo.net", "sec", "1", http=http)
+@pytest.fixture(autouse=True)
+def _tmp_cache(tmp_path):
+    """Every test gets its own cache folder, so no test touches the real cache/."""
+    global CACHE
+    CACHE = tmp_path
+
+
+def collector(http, cache_dir=None):
+    return TaleoCollector("cib", "Test Bank", "example.taleo.net", "sec", "1", http=http,
+                          cache_dir=cache_dir or CACHE)
 
 
 GOOD = page("!*!<p>Job PURPOSE: do it</p>")
@@ -186,3 +194,22 @@ def test_registry_builds_cib_and_rejects_unknown_sources():
     assert "portal=8105020225" in c.search_url
     with pytest.raises(ValueError, match="unknown source"):
         get_collector("nope")
+
+
+# ── politeness: honest User-Agent, delay, page cache ──
+def test_default_client_is_polite():
+    c = TaleoCollector("cib", "B", "example.taleo.net", "sec", "1")
+    assert c.http.delay == 1.5
+    assert c.http.session.headers["User-Agent"] == taleo.USER_AGENT
+    assert "Mozilla" not in taleo.USER_AGENT and "Referer" not in c.http.session.headers
+
+
+def test_cached_page_is_not_fetched_again_and_bad_pages_are_not_cached(tmp_path):
+    http = FakeHttp([listing([item("OK"), item("EMPTY"), item("DOWN")], 3, size=3)] * 2,
+                    details={"OK": GOOD, "EMPTY": "<html>no history here</html>", "DOWN": HttpError("500")})
+    c = collector(http, cache_dir=tmp_path)
+    first = {j.external_id: j for j in c.collect()}
+    second = {j.external_id: j for j in c.collect()}
+    assert http.fetched == ["OK", "EMPTY", "DOWN", "EMPTY", "DOWN"]   # OK was read from disk the 2nd time
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["OK.html"]
+    assert second["OK"].description == first["OK"].description and second["OK"].parse_status == COMPLETE

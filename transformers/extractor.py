@@ -4,6 +4,7 @@ import os
 import re
 from collections import Counter
 
+from dotenv import load_dotenv
 from openai import OpenAI
 from psycopg2.extras import Json
 from transformers.cleaning import clean_fields
@@ -11,6 +12,7 @@ from data_collectors.target import is_target
 from transformers.prompts import NoPromptError, PROMPTS, get_prompt, registered_sources
 
 log = logging.getLogger(__name__)
+load_dotenv()   # reads DEEPSEEK_API_KEY from .env (does not override variables already set)
 
 PROVIDER = "deepseek"
 MODEL = "deepseek-flash"
@@ -43,7 +45,10 @@ def cost_usd(cache_hit, cache_miss, completion):
 
 
 def make_llm():
-    client = OpenAI(api_key=os.environ.get("DEEPSEEK_API_KEY", "REMOVED_API_KEY"),
+    api_key = os.environ.get("DEEPSEEK_API_KEY")
+    if not api_key:     # checked here, not at import, so tests and non-LLM commands need no key
+        raise RuntimeError("DEEPSEEK_API_KEY is not set: copy .env.example to .env and fill it in")
+    client = OpenAI(api_key=api_key,
                     base_url="https://api.deepseek.com/", timeout=60, max_retries=3)
 
     def call(system, user):

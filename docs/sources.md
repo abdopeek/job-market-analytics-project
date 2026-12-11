@@ -14,6 +14,9 @@ are never target.
 - Collected by: `data_collectors/taleo.py`. Pages the `searchjobs` JSON endpoint, then GETs each `jobdetail.ftl`.
 - Target filter: title keywords only (the Taleo listing has no job-field column).
 - Known limits: no posting date (`date_posted` is always NULL); one employer only.
+- robots/terms (checked by hand 2026-12-11): https://cibeg.taleo.net/robots.txt returns HTTP 404 (no robots.txt, so nothing is disallowed). The career section page (`/careersection/cib_ex/jobsearch.ftl`) loads and shows no terms-of-use link. CIB's main site www.cibeg.com (never collected from) answers non-browser clients with an Incapsula bot-check page, so its terms could not be read. No rule found forbids automated access.
+- Politeness: one request at a time, 1.5 s between requests, honest descriptive User-Agent (same as Forasna), retry with backoff (`HttpClient`).
+- Cache: detail pages (only ones with a description) are saved to `cache/cib/<id>.html` and never fetched again; the listing is never cached. So an edited CIB posting is no longer detected through `content_hash` unless its cache file is deleted (delete a file to refetch).
 
 ## Wuzzuf (`wuzzuf`)
 - URL: https://wuzzuf.net (robots.txt allows generic bots on `/jobs/p/` pages; search and `?filters`/`?q=` URLs are disallowed, so we never use them)

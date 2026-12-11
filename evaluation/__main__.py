@@ -93,6 +93,12 @@ def main(argv=None):
             print(e)
             return 1
         return 0
+    if args.command == "spotcheck-rerun":
+        try:                                    # open the output FIRST: a bad path fails before the DB or any money is used
+            out_file, writer = spotcheck.open_rerun(args.out, args.force)
+        except (OSError, FileExistsError) as e:
+            print(e)
+            return 1
     from database.connection import get_connection
     conn = get_connection()
 
@@ -103,11 +109,6 @@ def main(argv=None):
         return 0
 
     if args.command == "spotcheck-rerun":
-        try:                                    # open the output FIRST: a bad path fails before any money is spent
-            out_file, writer = spotcheck.open_rerun(args.out, args.force)
-        except (OSError, FileExistsError) as e:
-            print(e)
-            return 1
         from transformers.extractor import make_llm
         import logging
         logging.basicConfig(level=logging.INFO, format="%(message)s")   # so the spend summary shows

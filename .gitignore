@@ -1,5 +1,10 @@
 main.py
 .env
+.claude/
+CLAUDE.additions.md
+README-INSTALL.md
+install.cmd
+.idea/
 __pycache__/
 *.pyc
 logs/*.log

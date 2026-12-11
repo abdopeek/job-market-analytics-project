@@ -425,6 +425,7 @@ def fake_openai(monkeypatch, usage, finish_reason="stop"):
     response = NS(usage=usage, choices=[NS(finish_reason=finish_reason, message=NS(content="{}"))])
     client = NS(chat=NS(completions=NS(create=lambda **kw: response)))
     monkeypatch.setattr(ex, "OpenAI", lambda **kw: client)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fake-key")   # make_llm needs one; the client is faked
     return ex.make_llm()
 
 

@@ -3,6 +3,7 @@ import copy
 import json
 import logging
 import re
+from pathlib import Path
 from typing import Iterator, Optional
 from urllib.parse import unquote
 
@@ -13,6 +14,9 @@ from data_collectors.http import HttpClient, HttpError
 
 log = logging.getLogger(__name__)
 
+# Says who we are and why; DELAY keeps us to one slow request at a time (HttpClient also retries with backoff).
+USER_AGENT = "job-market-student-project/0.1 (educational research; polite crawler, 1.5s delay)"
+DELAY = 1.5          # seconds between requests; the brief allows 1-3 s
 MAX_PAGES = 200  # safety net so a misbehaving paging response can never loop forever
 
 # Search request body, as the Taleo web UI sends it. Only "pageNo" changes between pages.
@@ -75,14 +79,16 @@ def parse_description(html):
 
 
 class TaleoCollector:
-    def __init__(self, source, company, host, career_section, portal, lang="en", http=None):
+    def __init__(self, source, company, host, career_section, portal, lang="en", http=None, cache_dir=None):
         self.source = source
         self.company = company
         self.host = host
         self.career_section = career_section
         self.portal = portal
         self.lang = lang
-        self.http = http or HttpClient(headers=self._headers())
+        self.http = http or HttpClient(headers=self._headers(), delay=DELAY)
+        # Detail pages are cached here (cache/<source>/<job_id>.html); the listing never is.
+        self.cache_dir = Path(cache_dir) if cache_dir else Path(__file__).resolve().parent.parent / "cache" / source
 
     # ── urls ──
     @property
@@ -94,13 +100,11 @@ class TaleoCollector:
         return f"https://{self.host}/careersection/{self.career_section}/jobdetail.ftl?job={job_id}"
 
     def _headers(self):
+        # Only what the endpoint needs to answer; we do not pretend to be a browser.
         return {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:152.0) Gecko/20100101 Firefox/152.0",
+            "User-Agent": USER_AGENT,
             "Accept": "application/json, text/javascript, */*; q=0.01",
             "Accept-Language": "en-US,en;q=0.9",
-            "Referer": f"https://{self.host}/careersection/{self.career_section}/jobsearch.ftl?lang={self.lang}",
-            "Origin": f"https://{self.host}",
-            "X-Requested-With": "XMLHttpRequest",
             "Content-Type": "application/json",
             "tz": "GMT+03:00",
             "tzname": "Africa/Cairo",
@@ -165,6 +169,24 @@ class TaleoCollector:
             description=description, parse_status=status,
         )
 
+    def _cache_file(self, job_id):
+        return self.cache_dir / f"{job_id}.html"
+
+    def fetch_page(self, job_id):
+        """The detail page HTML, from the cache if we have it. Raises HttpError if the fetch fails.
+
+        Only pages that have a description are cached: a failed or empty page is fetched again next run,
+        so it can recover. Consequence: an edited posting is not noticed until its cache file is deleted.
+        """
+        cached = self._cache_file(job_id)
+        if cached.exists():
+            return cached.read_text(encoding="utf-8")
+        html = self.http.get_text(self.detail_url(job_id))
+        if parse_description(html) is not None:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            cached.write_text(html, encoding="utf-8")
+        return html
+
     def collect(self, limit: Optional[int] = None) -> Iterator[RawJob]:
         listing = self.list_jobs()
         if limit:
@@ -172,7 +194,7 @@ class TaleoCollector:
         log.info("%s: %d postings listed", self.source, len(listing))
         for n, (job_id, title, location) in enumerate(listing, 1):
             try:
-                html = self.http.get_text(self.detail_url(job_id))
+                html = self.fetch_page(job_id)
             except HttpError as e:
                 log.error("%s: could not fetch %s: %s", self.source, job_id, e)
                 html = None

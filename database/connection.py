@@ -1,6 +1,10 @@
 import os
 
 import psycopg2
+from dotenv import load_dotenv
+
+# Read .env once at import. It never overrides variables that are already set (Docker sets its own).
+load_dotenv()
 
 _connection = None
 
@@ -14,13 +18,16 @@ def get_connection():
     """
     global _connection
     if _connection is None or _connection.closed:
+        password = os.environ.get("PGPASSWORD")
+        if not password:    # no default on purpose: secrets live in .env only
+            raise RuntimeError("PGPASSWORD is not set: copy .env.example to .env and fill it in")
         print("creating db connection")
         _connection = psycopg2.connect(
-            # Docker sets these PG* variables; the defaults keep local runs unchanged.
+            # Non-secret settings come from .env / Docker, with local defaults.
             host=os.environ.get("PGHOST", "localhost"),
             port=os.environ.get("PGPORT", "5432"),
             database=os.environ.get("PGDATABASE", "job_market"),
             user=os.environ.get("PGUSER", "postgres"),
-            password=os.environ.get("PGPASSWORD", "REMOVED_PASSWORD"),
+            password=password,
         )
     return _connection

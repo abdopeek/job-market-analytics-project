@@ -43,7 +43,7 @@ flowchart LR
 
 ### Local
 
-Needs Python and PostgreSQL. Locally the code reads the `PG*` and `DEEPSEEK_API_KEY` environment variables if they are set, and otherwise falls back to built-in defaults (to be removed before the repo goes public). The `.env` file is only read by Docker Compose, not by the Python code.
+Needs Python and PostgreSQL. Before running anything, copy `.env.example` to `.env` and fill it in (`PGPASSWORD`, `DEEPSEEK_API_KEY`). The Python code reads `.env` itself (python-dotenv), and so does Docker Compose. There are no built-in passwords or keys; a missing one stops the program with a clear message.
 
 ```sh
 python -m venv .venv && .venv\Scripts\activate      # Windows; use source .venv/bin/activate elsewhere
@@ -68,7 +68,7 @@ docker compose run --rm app python -m pipeline collect --source cib
 ```
 
 The Docker files are written but **not yet built on the author's machine**, so expect to fix small things.
-Do not push the built image anywhere before the keys are rotated: it contains the current built-in key.
+Keys are never baked into the image; they come from `.env` at run time.
 
 ## Scheduled runs
 
@@ -189,10 +189,10 @@ Wuzzuf and Forasna:
 - Only sitemap and posting pages are requested, never search or filter URLs.
 - `robots.txt` and the terms were checked by hand before each collector was built (see `docs/sources.md`). Nothing in the code reads `robots.txt`.
 
-CIB (Taleo), a known gap to fix:
-- It uses the site's own JSON search endpoint and the posting detail pages.
-- It sends a browser-style User-Agent and browser-like headers, not an honest one.
-- The delay is only the default 0.3 s, and there is no cache, so every run re-fetches each detail page.
+CIB (Taleo):
+- One request at a time, 1.5 s between requests, timeouts and retries with backoff, and the same descriptive User-Agent as Forasna.
+- Posting detail pages are cached on disk (`cache/cib/`); the job listing is always fetched fresh. Only the site's own JSON search endpoint and the posting pages are requested.
+- `robots.txt` returns 404 (nothing disallowed) and no terms were found; checked 2026-12-11, see `docs/sources.md`.
 
 General: no logins, CAPTCHAs or bot protection are bypassed; personal/educational use only; postings are used for our own statistics, not republished or used to train models. If a site disallows automated access we do not build a collector.
 

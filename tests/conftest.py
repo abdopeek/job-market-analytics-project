@@ -1,14 +1,22 @@
+import os
+
 import psycopg2
 import pytest
+from dotenv import load_dotenv
 
 from database.migrate import apply_schema
 
-TEST_DB = dict(host="localhost", database="job_market_test", user="postgres", password="REMOVED_PASSWORD")
+load_dotenv()
+# Password only from the environment (.env). The database is always the scratch one, never job_market.
+TEST_DB = dict(host=os.environ.get("PGHOST", "localhost"), database="job_market_test",
+               user=os.environ.get("PGUSER", "postgres"), password=os.environ.get("PGPASSWORD"))
 
 
 @pytest.fixture(scope="session")
 def _test_db_ready():
     """Connect to the scratch database and apply the schema once. Skip DB tests if it's unreachable."""
+    if not TEST_DB["password"]:
+        pytest.skip("PGPASSWORD is not set (copy .env.example to .env): DB tests skipped")
     try:
         conn = psycopg2.connect(**TEST_DB)
     except psycopg2.OperationalError as e:
