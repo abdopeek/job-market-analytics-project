@@ -1,0 +1,46 @@
+variant,canonical
+MS Excel,Excel
+Microsoft Excel,Excel
+Microsoft Power BI,Power BI
+MS Office,Microsoft Office
+Microsoft Office Suite,Microsoft Office
+Office 365,Microsoft 365
+Microsoft Office 365,Microsoft 365
+MS Access,Microsoft Access
+MS Visio,Microsoft Visio
+JS,JavaScript
+Node,Node.js
+NodeJS,Node.js
+React.js,React
+ReactJS,React
+Vue,Vue.js
+VueJS,Vue.js
+Postgres,PostgreSQL
+Postgre SQL,PostgreSQL
+MSSQL,SQL Server
+Microsoft SQL Server,SQL Server
+Microsoft SQL,SQL Server
+Mongo,MongoDB
+ML,Machine Learning
+k8s,Kubernetes
+Microsoft Azure,Azure
+Google Cloud,GCP
+Google Cloud Platform,GCP
+Google Cloud Platform (GCP),GCP
+Amazon Web Services,AWS
+GenAI,Generative AI
+LLMs,LLM
+APIs,API
+REST,REST API
+REST APIs,REST API
+RESTful,REST API
+RESTful API,REST API
+RESTful APIs,REST API
+CI/CD pipelines,CI/CD
+CI/CD pipeline,CI/CD
+.NET Core,.NET
+ASP.NET Core,ASP.NET
+GitLab CI/CD,GitLab CI
+Tailwind,Tailwind CSS
+Scikit learn,Scikit-learn
+sklearn,Scikit-learn

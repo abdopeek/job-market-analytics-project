@@ -62,3 +62,48 @@ JOIN raw_jobs r ON r.id = j.raw_job_id
 WHERE r.is_target
   AND r.parse_status = 'extracted'
   AND r.cross_source_dup_of IS NULL;
+
+-- skill_map = lookup of known skill variants -> one canonical English name. It is refilled by
+-- analytics/setup.py from docs/skill_map_ar.csv (Arabic) and analytics/skill_synonyms.csv (English synonyms).
+-- variant is lower-cased with spaces collapsed. excluded = not a real skill (generic word, language, task, domain).
+CREATE TABLE IF NOT EXISTS skill_map (
+  variant   TEXT PRIMARY KEY,
+  canonical TEXT NOT NULL,
+  excluded  BOOLEAN NOT NULL DEFAULT false
+);
+
+-- analytics_job_skills = one row per (posting, canonical skill). jobs.skills is untouched; only this view normalizes.
+-- Count skills with:  SELECT skill, count(*) FROM analytics_job_skills GROUP BY skill HAVING count(*) >= N
+CREATE OR REPLACE VIEW analytics_job_skills AS
+WITH raw_skills AS (
+  -- 1. One row per skill string of each posting, with its cleaned lookup form.
+  SELECT a.raw_job_id, a.role_family, a.source, s.skill AS original,
+         btrim(regexp_replace(lower(s.skill), '\s+', ' ', 'g')) AS variant
+  FROM analytics_jobs a
+  CROSS JOIN LATERAL jsonb_array_elements_text(a.skills) AS s(skill)
+),
+mapped AS (
+  -- 2. Apply skill_map (synonyms, Arabic -> English). Unknown skills keep their text. Excluded ones are dropped.
+  --    key = text with spaces, dots, hyphens, underscores removed and lower-cased, so "PowerBI" = "Power BI" = "power-bi".
+  --    + and # are kept, so C, C++ and C# stay apart. Arabic letters are untouched by lower().
+  SELECT r.raw_job_id, r.role_family, r.source,
+         coalesce(m.canonical, btrim(regexp_replace(r.original, '\s+', ' ', 'g'))) AS name,
+         m.canonical IS NOT NULL AS from_map,
+         regexp_replace(lower(coalesce(m.canonical, btrim(regexp_replace(r.original, '\s+', ' ', 'g')))), '[\s.\-_]', '', 'g') AS key
+  FROM raw_skills r
+  LEFT JOIN skill_map m ON m.variant = r.variant
+  WHERE coalesce(m.excluded, false) = false
+),
+spellings AS (
+  -- 3. For each key, rank its spellings: a skill_map canonical first, then the most common, then alphabetical.
+  --    Rank 1 is the display name.
+  SELECT key, name,
+         row_number() OVER (PARTITION BY key ORDER BY bool_or(from_map) DESC, count(*) DESC, name) AS rnk
+  FROM mapped
+  GROUP BY key, name
+)
+-- 4. DISTINCT: a skill listed twice in one posting counts once.
+SELECT DISTINCT m.raw_job_id, m.role_family, m.source, s.name AS skill
+FROM mapped m
+JOIN spellings s ON s.key = m.key AND s.rnk = 1
+WHERE m.key <> '';

@@ -1,3 +1,5 @@
+import json
+
 from analytics.setup import apply_views
 
 
@@ -55,3 +57,59 @@ def test_only_target_extracted_and_cross_source_duplicates_once(db):
     add(cur, "4", "Data Engineer", status="needs_review")
     cur.execute("SELECT raw_job_id FROM analytics_jobs")
     assert [r[0] for r in cur.fetchall()] == [original]
+
+
+def skills_of(db, postings):
+    """Insert one posting per skills list; return the view's {skill: number of postings}."""
+    cur = db.cursor()
+    apply_views(db)
+    for i, skills in enumerate(postings):
+        raw_id = add(cur, str(i), "Data Analyst")
+        cur.execute("UPDATE jobs SET skills = %s::jsonb WHERE raw_job_id = %s", (json.dumps(skills), raw_id))
+    cur.execute("SELECT skill, count(*) FROM analytics_job_skills GROUP BY skill")
+    return dict(cur.fetchall())
+
+
+def test_spelling_variants_merge_to_most_common(db):
+    got = skills_of(db, [["Power BI"], ["Power BI"], ["PowerBI"], ["power bi"], ["Power-BI"]])
+    assert got == {"Power BI": 5}
+
+
+def test_c_family_stays_apart(db):
+    got = skills_of(db, [["C", "C++", "C#"]])
+    assert got == {"C": 1, "C++": 1, "C#": 1}
+
+
+def test_synonym_csv_and_arabic_map(db):
+    got = skills_of(db, [["MS Excel", "Excel"], ["الشبكات"]])
+    assert got == {"Excel": 1, "Networking": 1}   # two spellings in one posting count once
+
+
+def test_excluded_arabic_entry_not_counted(db):
+    got = skills_of(db, [["العربية", "البرامج", "Python"]])   # language + generic
+    assert got == {"Python": 1}
+
+
+def test_skill_repeated_in_posting_counts_once(db):
+    assert skills_of(db, [["SQL", "sql", "SQL"]]) == {"SQL": 1}
+
+
+def test_setup_is_rerunnable(db):
+    skills_of(db, [])
+    apply_views(db)
+    cur = db.cursor()
+    cur.execute("SELECT count(*), count(DISTINCT variant) FROM skill_map")
+    total, distinct = cur.fetchone()
+    assert total == distinct > 100
+
+
+def test_excluded_english_variant_not_counted(db):
+    # "Testing" is on the owner's exclusion list; case and spacing must not let it through.
+    got = skills_of(db, [["Testing", "  testing ", "Selenium"], ["TESTING", "End User Training"]])
+    assert got == {"Selenium": 1}
+
+
+def test_exclusion_survives_tab_and_newline_and_map_canonical_wins(db):
+    got = skills_of(db, [["Testing\t", "documentation\n", "Selenium"], ["technical support", "Technical Support", "MS Excel"]])
+    assert "Testing" not in got and "documentation" not in got
+    assert got["Selenium"] == 1 and got["Excel"] == 1
