@@ -6,6 +6,9 @@ PostgreSQL, and answers questions about the market with SQL and a one-page visua
 
 ![The report: one square per job posting, grouped by role family, entry-level jobs in orange](docs/dashboard.png)
 
+To see the interactive version, download [the report](analytics/output/egypt-tech-jobs.html) and open it in a browser
+(GitHub shows HTML files as code).
+
 ## The problem
 
 Job ads are free text. To see what the Egyptian IT/data market actually asks for, someone has
