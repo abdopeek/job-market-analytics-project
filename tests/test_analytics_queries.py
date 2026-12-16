@@ -1,4 +1,4 @@
-"""Run the four analytics queries on a tiny fixture and check exact results."""
+"""Run the analytics queries on a tiny fixture and check exact results."""
 import json
 from decimal import Decimal
 
@@ -6,6 +6,7 @@ import pytest
 
 from analytics.run import QUERIES_DIR, query_files, run_query
 from analytics.setup import apply_views
+from dashboard.data import FILES
 
 # (title, company, min_yoe, skills). Families: 4 x Data & Analytics, 2 x Software Development,
 # 2 x Cybersecurity, 1 x Data Engineering & Databases = 9 postings.
@@ -43,8 +44,8 @@ def run(db):
     return go
 
 
-def test_four_query_files_exist():
-    assert len(list(QUERIES_DIR.glob("*.sql"))) == 4
+def test_every_query_has_a_dashboard_table():
+    assert {f.stem + ".csv" for f in QUERIES_DIR.glob("*.sql")} == set(FILES.values())
 
 
 def test_top_role_families_ranks_ties_and_shares(run):
@@ -91,3 +92,45 @@ def test_hidden_employers_are_totalled_not_ranked(db):
         (1, "A", 1, "Data & Analytics"),
         (None, "(hidden employers, all placeholders together)", 3, None),
     ]
+
+
+def test_overview_headline_numbers(run):
+    # 9 collected, 9 tech, 9 analysed, all wuzzuf; years 0,0,1,1,2,3,4,5 + one unknown: 4 entry level, median 1
+    assert run("05") == [(9, 9, 9, 9, 0, 0, 4, 1, 0, 0)]
+
+
+def test_top_skills_split_by_entry_level(run):
+    rows = run("06")
+    # Skill01: 4 of 9 postings; 2 of the 4 entry-level ones and 2 of the 5 others (unknown counts as other)
+    assert rows[0] == (1, "Skill01", 4, 44.4, 2, 50.0, 40.0)
+    assert [r[0] for r in rows] == list(range(1, len(rows) + 1))
+
+
+def test_experience_by_field_buckets(db):
+    apply_views(db)
+    insert(db, [("Data Analyst", "A", 6, []), ("Data Analyst", "A", 15, []), ("Data Analyst", "A", None, [])])
+    # 6 and 15 share the "6 or more" bucket; unknown stays NULL instead of falling into it
+    assert run_query(db, query_files("07")[0])[1] == [("Data & Analytics", 6, 2), ("Data & Analytics", None, 1)]
+
+
+def test_skill_pairs_share_depends_on_direction(db):
+    apply_views(db)
+    insert(db, [("Data Analyst", "A", 1, ["SQL", "Excel"]), ("Data Analyst", "A", 1, ["SQL"])])
+    rows = [(a, b, n, float(p)) for a, b, n, p in run_query(db, query_files("08")[0])[1]]
+    assert rows == [("SQL", "Excel", 1, 50.0), ("Excel", "SQL", 1, 100.0)]
+
+
+def test_certifications_merge_spellings_and_rank_by_employer(db):
+    apply_views(db)
+    insert(db, [("Security Engineer", c, 1, []) for c in ("A", "A", "A", "Confidential", "B", "C", "D")])
+    cur = db.cursor()
+    cur.execute("SELECT raw_job_id FROM jobs ORDER BY raw_job_id")
+    certs = [["CISSP"], ["CISSP"], ["CISSP"], ["CISSP", "OSCP"], ["CEH"], ["EC Council - CEH", "CEH"], ["Certified Ethical Hacker"]]
+    for (job_id,), names in zip(cur.fetchall(), certs):
+        cur.execute("UPDATE jobs SET certifications = %s::jsonb WHERE raw_job_id = %s", (json.dumps(names), job_id))
+    # CEH: 3 spellings, 3 employers, so it beats CISSP (4 postings, but 1 employer: "Confidential" is not one). OSCP is under 3 postings.
+    assert run_query(db, query_files("09")[0])[1] == [("CEH", 3, 3), ("CISSP", 4, 1)]
+
+
+def test_locations_keep_missing_ones_visible(run):
+    assert run("10") == [("Not stated", 9, 100.0)]

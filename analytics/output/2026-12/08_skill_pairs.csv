@@ -1,0 +1,111 @@
+﻿skill,other_skill,postings,share_pct
+SQL,Python,23,39.7
+SQL,CI/CD,16,27.6
+SQL,Git,15,25.9
+SQL,REST API,14,24.1
+SQL,AWS,10,17.2
+SQL,PostgreSQL,10,17.2
+SQL,JavaScript,9,15.5
+SQL,Docker,8,13.8
+SQL,Troubleshooting,3,5.2
+SQL,Networking,2,3.4
+Python,SQL,23,41.1
+Python,CI/CD,22,39.3
+Python,Git,22,39.3
+Python,Docker,19,33.9
+Python,AWS,17,30.4
+Python,PostgreSQL,14,25.0
+Python,JavaScript,9,16.1
+Python,REST API,9,16.1
+Python,Networking,6,10.7
+Python,Troubleshooting,2,3.6
+Git,REST API,27,54.0
+Git,CI/CD,23,46.0
+Git,Python,22,44.0
+Git,Docker,20,40.0
+Git,PostgreSQL,19,38.0
+Git,JavaScript,16,32.0
+Git,SQL,15,30.0
+Git,AWS,14,28.0
+Git,Networking,3,6.0
+Git,Troubleshooting,2,4.0
+CI/CD,Docker,24,53.3
+CI/CD,Git,23,51.1
+CI/CD,Python,22,48.9
+CI/CD,AWS,20,44.4
+CI/CD,REST API,18,40.0
+CI/CD,PostgreSQL,17,37.8
+CI/CD,SQL,16,35.6
+CI/CD,JavaScript,8,17.8
+CI/CD,Networking,5,11.1
+CI/CD,Troubleshooting,3,6.7
+REST API,Git,27,60.0
+REST API,CI/CD,18,40.0
+REST API,Docker,14,31.1
+REST API,JavaScript,14,31.1
+REST API,PostgreSQL,14,31.1
+REST API,SQL,14,31.1
+REST API,AWS,12,26.7
+REST API,Python,9,20.0
+Technical Support,Networking,10,27.0
+Technical Support,Troubleshooting,9,24.3
+Technical Support,AWS,1,2.7
+Docker,CI/CD,24,66.7
+Docker,Git,20,55.6
+Docker,Python,19,52.8
+Docker,PostgreSQL,16,44.4
+Docker,AWS,15,41.7
+Docker,REST API,14,38.9
+Docker,SQL,8,22.2
+Docker,JavaScript,7,19.4
+Docker,Networking,4,11.1
+Docker,Troubleshooting,1,2.8
+Networking,Technical Support,10,30.3
+Networking,Python,6,18.2
+Networking,AWS,5,15.2
+Networking,CI/CD,5,15.2
+Networking,Docker,4,12.1
+Networking,Troubleshooting,4,12.1
+Networking,Git,3,9.1
+Networking,SQL,2,6.1
+Networking,JavaScript,1,3.0
+Networking,PostgreSQL,1,3.0
+AWS,CI/CD,20,62.5
+AWS,Python,17,53.1
+AWS,Docker,15,46.9
+AWS,Git,14,43.8
+AWS,REST API,12,37.5
+AWS,PostgreSQL,11,34.4
+AWS,SQL,10,31.3
+AWS,JavaScript,7,21.9
+AWS,Networking,5,15.6
+AWS,Troubleshooting,2,6.3
+AWS,Technical Support,1,3.1
+PostgreSQL,Git,19,63.3
+PostgreSQL,CI/CD,17,56.7
+PostgreSQL,Docker,16,53.3
+PostgreSQL,Python,14,46.7
+PostgreSQL,REST API,14,46.7
+PostgreSQL,AWS,11,36.7
+PostgreSQL,SQL,10,33.3
+PostgreSQL,JavaScript,5,16.7
+PostgreSQL,Networking,1,3.3
+PostgreSQL,Troubleshooting,1,3.3
+JavaScript,Git,16,55.2
+JavaScript,REST API,14,48.3
+JavaScript,Python,9,31.0
+JavaScript,SQL,9,31.0
+JavaScript,CI/CD,8,27.6
+JavaScript,AWS,7,24.1
+JavaScript,Docker,7,24.1
+JavaScript,PostgreSQL,5,17.2
+JavaScript,Networking,1,3.4
+Troubleshooting,Technical Support,9,31.0
+Troubleshooting,Networking,4,13.8
+Troubleshooting,CI/CD,3,10.3
+Troubleshooting,SQL,3,10.3
+Troubleshooting,AWS,2,6.9
+Troubleshooting,Git,2,6.9
+Troubleshooting,Python,2,6.9
+Troubleshooting,Docker,1,3.4
+Troubleshooting,PostgreSQL,1,3.4

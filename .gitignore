@@ -11,4 +11,5 @@ logs/*.log
 .venv/
 cache/
 analytics/output/*.csv
+analytics/output/*.html
 *.stackdump

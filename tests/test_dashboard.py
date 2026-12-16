@@ -1,5 +1,11 @@
 """Dashboard data loading: runs on tmp CSVs, no Streamlit server and no database."""
+import json
+import re
+
+import pandas as pd
+
 from dashboard.data import FILES, list_months, load_month
+from dashboard.report import build_html
 
 
 def write_csvs(folder):
@@ -11,7 +17,7 @@ def write_csvs(folder):
         "companies": "rank,company,postings,top_role_family\n1,Acme,3,Cybersecurity\n,شركة غير معلنة,2,Cybersecurity\n",
     }
     for key, name in FILES.items():
-        (folder / name).write_text(texts[key], encoding="utf-8-sig")  # same BOM as the exporter
+        (folder / name).write_text(texts.get(key, "a\n1\n"), encoding="utf-8-sig")  # same BOM as the exporter
 
 
 def test_list_months_newest_first_ignores_other_entries(tmp_path):
@@ -39,3 +45,17 @@ def test_app_runs_on_real_snapshot():
     from streamlit.testing.v1 import AppTest
     at = AppTest.from_file("../dashboard/app.py", default_timeout=30).run()
     assert not at.exception
+
+
+def test_report_embeds_data_safely():
+    data = {key: pd.DataFrame() for key in FILES}
+    data["companies"] = pd.DataFrame({"rank": [1, None], "company": ["</script><b>x", "شركة"], "postings": [2, 1]})
+    data["top_skills"] = pd.DataFrame({"skill": ["firewalls", "dbt"], "postings": [2, 1], "entry_share_pct": [None, None],
+                                       "other_share_pct": [1.0, 1.0]})
+    page = build_html(data, "2026-12")
+    assert "__DATA__" not in page and "__FONT__" not in page
+    block = re.search(r'id="data">(.*?)</script>', page, re.S).group(1)   # stops at the first </script>
+    data = json.loads(block)
+    assert data["month"] == "December 2026"
+    assert [(r["rank"], r["company"]) for r in data["companies"]] == [(1.0, "</script><b>x"), (None, "شركة")]
+    assert data["headlines"]["skills"][""] == "Firewalls and dbt lead across all roles"

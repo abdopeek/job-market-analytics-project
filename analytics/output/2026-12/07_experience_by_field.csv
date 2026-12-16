@@ -1,0 +1,82 @@
+﻿role_family,min_years,postings
+Cybersecurity,0,1
+Cybersecurity,2,3
+Cybersecurity,3,12
+Cybersecurity,4,5
+Cybersecurity,5,4
+Cybersecurity,6,2
+Cybersecurity,,1
+Data & Analytics,1,1
+Data & Analytics,2,2
+Data & Analytics,3,5
+Data & Analytics,4,1
+Data & Analytics,5,2
+Data & Analytics,6,1
+Data Engineering & Databases,0,1
+Data Engineering & Databases,1,2
+Data Engineering & Databases,2,1
+Data Engineering & Databases,3,1
+Data Engineering & Databases,5,6
+Data Engineering & Databases,6,2
+Data Engineering & Databases,,1
+Data Science & AI/ML,0,2
+Data Science & AI/ML,1,1
+Data Science & AI/ML,2,3
+Data Science & AI/ML,3,5
+Data Science & AI/ML,4,1
+Data Science & AI/ML,5,4
+Data Science & AI/ML,6,1
+Data Science & AI/ML,,1
+DevOps & Cloud,0,1
+DevOps & Cloud,1,1
+DevOps & Cloud,2,1
+DevOps & Cloud,3,1
+DevOps & Cloud,4,1
+DevOps & Cloud,5,3
+ERP & Business Applications,1,1
+ERP & Business Applications,2,7
+ERP & Business Applications,3,11
+ERP & Business Applications,4,3
+ERP & Business Applications,5,5
+ERP & Business Applications,6,8
+ERP & Business Applications,,1
+IT Support & Help Desk,0,5
+IT Support & Help Desk,1,18
+IT Support & Help Desk,2,16
+IT Support & Help Desk,3,8
+IT Support & Help Desk,4,4
+IT Support & Help Desk,5,6
+IT Support & Help Desk,6,1
+IT Support & Help Desk,,9
+Networks & Infrastructure,1,1
+Networks & Infrastructure,2,3
+Networks & Infrastructure,4,1
+Networks & Infrastructure,5,2
+Networks & Infrastructure,,1
+Other tech,0,1
+Other tech,1,3
+Other tech,2,1
+Other tech,3,1
+Other tech,5,2
+Presales & Solutions,1,1
+Presales & Solutions,3,1
+Presales & Solutions,4,1
+Presales & Solutions,5,4
+Presales & Solutions,6,4
+"Product, Project & IT Management",5,5
+"Product, Project & IT Management",6,1
+QA & Testing,1,1
+QA & Testing,2,6
+QA & Testing,3,9
+QA & Testing,4,1
+QA & Testing,5,4
+QA & Testing,6,1
+QA & Testing,,1
+Software Development,0,2
+Software Development,1,5
+Software Development,2,13
+Software Development,3,22
+Software Development,4,5
+Software Development,5,10
+Software Development,6,8
+Software Development,,1

@@ -2,7 +2,9 @@
 
 A small data pipeline that collects tech and data job postings from Egyptian job boards,
 uses an LLM to turn each free-text posting into structured fields, stores everything in
-PostgreSQL, and answers four questions with SQL and a Streamlit dashboard.
+PostgreSQL, and answers questions about the market with SQL and a one-page visual report.
+
+![The report: one square per job posting, grouped by role family, entry-level jobs in orange](docs/dashboard.png)
 
 ## The problem
 
@@ -13,6 +15,9 @@ to read hundreds of them. This project does that automatically and answers:
 2. Which skills do those roles ask for?
 3. Where are the entry-level chances (0-1 years of experience), by field?
 4. Which companies are hiring?
+
+The report adds: years of experience asked per field, what entry-level jobs ask for compared with the rest,
+which skills are asked for together, which certifications employers name, and where the jobs are.
 
 **Sources:** CIB careers (Oracle Taleo), [Wuzzuf](https://wuzzuf.net) and [Forasna](https://forasna.com).
 Only tech/data roles are analysed (software, data, IT support, security, ERP, QA, DevOps, networks...).
@@ -28,7 +33,7 @@ flowchart LR
     E --> F[(jobs<br/>years, education,<br/>certifications, skills)]
     F --> G[Analytics views<br/>and SQL queries]
     G --> H[CSV files +<br/>monthly snapshots]
-    H --> I[Streamlit dashboard]
+    H --> I[Report page<br/>Streamlit or one HTML file]
 ```
 
 - **Collect:** each source has a collector; re-runs update postings instead of duplicating them.
@@ -37,7 +42,7 @@ flowchart LR
   appear in the text, years must make sense); failures are retried, then flagged for review.
   A posting is never sent to the LLM twice.
 - **Analyse:** views group titles into role families and map skill spellings to one name
-  ("PowerBI" = "Power BI"); four queries produce CSVs, and a snapshot keeps a copy per month.
+  ("PowerBI" = "Power BI"); ten queries produce CSVs, and a snapshot keeps a copy per month.
 
 ## How to run
 
@@ -52,10 +57,11 @@ python -m database.migrate                           # create tables (safe to re
 python -m pipeline collect --source cib              # also: wuzzuf, forasna (free)
 python -m pipeline extract --limit 20                # LLM step: costs DeepSeek money, start small
 python -m analytics.setup                            # create analytics views
-python -m analytics.run                              # print the four query results
+python -m analytics.run                              # print the query results
 python -m analytics.export                           # write analytics/output/*.csv
 python -m analytics.snapshot                         # save this month's snapshot
-streamlit run dashboard/app.py                       # dashboard on http://localhost:8501
+streamlit run dashboard/app.py                       # the report on http://localhost:8501
+python -m dashboard.report                           # the same report as ONE HTML file you can send to anyone
 python -m pytest                                     # tests (DB tests skip if the test DB is missing)
 ```
 
@@ -203,7 +209,7 @@ data_collectors/   one collector per source + shared HTTP helper (delay, retry)
 database/          schema.sql, migrations, raw upsert, hashing
 transformers/      LLM prompts (one per source), validation, cleaning, extractor
 analytics/         views.sql, queries/*.sql, export, monthly snapshot, output/<month>/ CSVs
-dashboard/         Streamlit app reading the CSVs
+dashboard/         the report page (template.html), its one-file builder and the Streamlit app
 evaluation/        extraction health report and accuracy scoring
 pipeline.py        entry point: collect / extract / all
 tests/             pytest suite (collectors run offline on saved fixtures)

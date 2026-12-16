@@ -63,6 +63,11 @@ WHERE r.is_target
   AND r.parse_status = 'extracted'
   AND r.cross_source_dup_of IS NULL;
 
+-- Placeholder company names that hide the real employer. THE ONE PLACE to list them
+-- (lower case; compare with lower(btrim(company))). Used by queries 04 and 09.
+CREATE OR REPLACE VIEW analytics_hidden_employers AS
+SELECT name FROM (VALUES ('confidential'), ('confidential company'), ('undisclosed'), ('شركة غير معلنة')) AS v(name);
+
 -- skill_map = lookup of known skill variants -> one canonical English name. It is refilled by
 -- analytics/setup.py from docs/skill_map_ar.csv (Arabic) and analytics/skill_synonyms.csv (English synonyms).
 -- variant is lower-cased with spaces collapsed. excluded = not a real skill (generic word, language, task, domain).

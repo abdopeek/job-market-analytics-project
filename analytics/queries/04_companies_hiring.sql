@@ -4,14 +4,10 @@
 -- is an IT/data role anyway; CIB has none. source_fields has no industry either. So there is no reliable sector.
 -- Company names are grouped exactly as stored (jobs.company); the same company spelled two ways
 -- counts twice (database/dedup.py has normalise_company, but it is Python-only). Postings without a company are left out.
--- Hidden employers ("Confidential" ...) are not companies: they are kept out of the ranking and their
+-- Hidden employers (view analytics_hidden_employers: "Confidential" ...) are not companies: they are kept out of the ranking and their
 -- total is shown as one extra last row (rank NULL) so the volume is not lost.
-WITH hidden_names(name) AS (
-  -- THE ONE PLACE to list placeholder names (lower case; matched ignoring case and surrounding spaces).
-  VALUES ('confidential'), ('confidential company'), ('undisclosed'), ('شركة غير معلنة')
-),
-named AS (
-  SELECT company, role_family, (lower(btrim(company)) IN (SELECT name FROM hidden_names)) AS is_hidden
+WITH named AS (
+  SELECT company, role_family, (lower(btrim(company)) IN (SELECT name FROM analytics_hidden_employers)) AS is_hidden
   FROM analytics_jobs
   WHERE company IS NOT NULL AND btrim(company) <> ''
 ),

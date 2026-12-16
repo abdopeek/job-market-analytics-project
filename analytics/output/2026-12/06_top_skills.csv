@@ -1,0 +1,21 @@
+﻿rank,skill,postings,share_pct,entry_postings,entry_share_pct,other_share_pct
+1,SQL,58,19.0,8,16.7,19.5
+2,Python,56,18.4,10,20.8,17.9
+3,Git,50,16.4,7,14.6,16.7
+4,CI/CD,45,14.8,6,12.5,15.2
+5,REST API,45,14.8,4,8.3,16.0
+6,Technical Support,37,12.1,11,22.9,10.1
+7,Docker,36,11.8,5,10.4,12.1
+8,Networking,33,10.8,9,18.8,9.3
+9,AWS,32,10.5,6,12.5,10.1
+10,PostgreSQL,30,9.8,4,8.3,10.1
+11,JavaScript,29,9.5,3,6.3,10.1
+12,Troubleshooting,29,9.5,5,10.4,9.3
+13,Java,27,8.9,2,4.2,9.7
+14,Azure,25,8.2,4,8.3,8.2
+15,React,24,7.9,3,6.3,8.2
+16,ERP,22,7.2,1,2.1,8.2
+17,TypeScript,22,7.2,1,2.1,8.2
+18,API,21,6.9,2,4.2,7.4
+19,Excel,21,6.9,3,6.3,7.0
+20,Kubernetes,21,6.9,3,6.3,7.0

@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What Egypt's tech jobs ask for</title>
+<style>
+@font-face { font-family: Archivo; font-weight: 400 800; font-stretch: 62% 125%; font-display: swap;
+  src: url(data:font/woff2;base64,__FONT__) format("woff2"); }
+
+/* Two data colours everywhere: teal = postings, orange = entry level. Both pass a colour-blindness check. */
+:root {
+  color-scheme: light dark;
+  --page: #ffffff; --ink: #10262a; --muted: #55686b; --line: #dde5e5; --track: #eef3f3;
+  --teal: #00918a; --orange: #e0521f; --heat: #00706b; --on-heat: #ffffff;
+  --band: #0c2a2e; --band-ink: #f1f7f6; --band-muted: #a5bdbd; --band-line: #24474b;
+  --band-teal: #16a297; --band-orange: #f0713f;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0f1a1c; --ink: #e9f1f0; --muted: #9db1b2; --line: #26383b; --track: #182729;
+    --teal: #16a297; --orange: #e8683c; --heat: #35c4b7; --on-heat: #06201f;
+    --band: #0a2226;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 400 16px/1.55 Archivo, "Segoe UI", system-ui, sans-serif; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 0 32px; }
+h1, h2, h3, p { margin: 0; }
+h1, h2 { font-stretch: 112%; font-weight: 700; letter-spacing: -.02em; text-wrap: balance; }
+h1 { font-size: clamp(2.3rem, 5.6vw, 4.6rem); line-height: 1.02; max-width: 15ch; }
+h2 { font-size: clamp(1.55rem, 2.5vw, 2.15rem); line-height: 1.14; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* Opening band: every posting as one square */
+.band { background: var(--band); color: var(--band-ink); padding: 64px 0 56px; }
+.lead { margin-top: 20px; max-width: 58ch; font-size: 1.15rem; color: var(--band-muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 44px 0 18px; font-size: .9rem; color: var(--band-muted); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.sq { width: 11px; height: 11px; border-radius: 2px; background: var(--band-teal); flex: none; }
+.sq.entry { background: var(--band-orange); }
+.sq.unknown { background: none; border: 1.5px solid #6f9092; }
+.family { display: grid; grid-template-columns: 236px 1fr 36px; gap: 16px; align-items: center; padding: 8px 0; border-top: 1px solid var(--band-line); }
+.family b { font-weight: 500; line-height: 1.25; }
+.family .num { text-align: right; font-weight: 600; }
+.squares { display: flex; flex-wrap: wrap; gap: 2px; }
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 32px; margin-top: 44px; }
+.facts strong { display: block; font-size: 2.5rem; line-height: 1.1; font-weight: 700; font-stretch: 112%; letter-spacing: -.02em; }
+.facts span { color: var(--band-muted); display: block; margin-top: 6px; max-width: 24ch; line-height: 1.4; }
+
+/* Sections */
+.band summary { color: var(--band-muted); }
+.band .data th, .band .data td { border-color: var(--band-line); }
+section { padding: 72px 0; border-top: 1px solid var(--line); }
+.band + main section:first-child { border-top: 0; }
+.split { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 56px; align-items: start; }
+.say p { margin-top: 14px; color: var(--muted); max-width: 62ch; }
+.stack .say { margin-bottom: 32px; }
+.stack h2 { max-width: 26ch; }
+label { display: block; font-size: .9rem; font-weight: 600; margin: 26px 0 6px; }
+select { font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--muted); border-radius: 6px; padding: 10px 12px; width: 100%; max-width: 320px; }
+:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+
+.bars { display: grid; gap: 9px; }
+.bar { display: grid; grid-template-columns: 190px 1fr; gap: 16px; align-items: center; line-height: 1.25; }
+.bar > span:first-child { text-align: right; overflow-wrap: anywhere; }
+.bar .plot { display: flex; align-items: center; gap: 10px; }
+.bar i { display: block; height: 18px; min-width: 3px; border-radius: 0 4px 4px 0; background: var(--teal); transition: width .35s ease-out; }
+.bar .plot b { font-weight: 600; white-space: nowrap; }
+
+.scroll { overflow-x: auto; }
+.heat { border-collapse: separate; border-spacing: 2px; width: 100%; min-width: 900px; table-layout: fixed; }
+.heat th { font-weight: 500; font-size: .92rem; line-height: 1.2; padding: 4px 6px; }
+.heat thead th { color: var(--muted); vertical-align: bottom; }
+.heat th:first-child, .heat thead td { width: 250px; }
+.heat tbody th { text-align: left; padding-right: 14px; }
+.heat td { text-align: center; height: 36px; border-radius: 3px; background: var(--track); font-weight: 500; }
+.heat.pairs th:first-child, .heat.pairs thead td { width: 140px; }
+.heat.pairs thead th { font-size: .82rem; font-stretch: 85%; padding: 4px 2px; }
+
+.dumb { display: grid; grid-template-columns: 170px 1fr; gap: 16px; align-items: center; min-height: 32px; }
+.dumb > span:first-child { text-align: right; }
+.rail { position: relative; height: 32px; border-bottom: 1px solid var(--line); }
+.rail u { position: absolute; top: 15px; height: 2px; background: var(--muted); opacity: .45; }
+.rail i { position: absolute; top: 9px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--teal); box-shadow: 0 0 0 2px var(--page); }
+.rail i.entry { background: var(--orange); }
+.axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .85rem; margin: 6px 0 0 186px; }
+.key { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: .9rem; margin-bottom: 16px; }
+.key span { display: inline-flex; gap: 8px; align-items: center; }
+.key i { width: 12px; height: 12px; border-radius: 50%; }
+
+.places { display: flex; gap: 2px; }
+.places div { min-width: 0; }
+.places i { display: block; height: 28px; border-radius: 4px; }
+.places b { display: block; margin-top: 10px; font-size: 1.5rem; line-height: 1.1; }
+.places span { color: var(--muted); font-size: .92rem; }
+
+details { margin-top: 28px; font-size: .92rem; }
+summary { cursor: pointer; color: var(--muted); width: fit-content; padding: 6px 0; text-decoration: underline; text-underline-offset: 3px; }
+.data { border-collapse: collapse; margin-top: 10px; min-width: 50%; }
+.data th, .data td { text-align: left; padding: 6px 20px 6px 0; border-bottom: 1px solid var(--line); }
+.data th { font-weight: 600; }
+
+footer { border-top: 1px solid var(--line); padding: 48px 0 64px; }
+footer .wrap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 56px; }
+footer h3 { font-size: 1.05rem; margin-bottom: 6px; }
+footer p { color: var(--muted); max-width: 62ch; }
+
+#tip { position: fixed; z-index: 9; pointer-events: none; max-width: 280px; padding: 8px 11px; border-radius: 6px; background: var(--ink); color: var(--page); font-size: .88rem; line-height: 1.35; opacity: 0; }
+#tip.on { opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .squares .sq { animation: arrive .4s ease-out backwards; animation-delay: calc(var(--i) * 9ms); }
+  @keyframes arrive { from { opacity: 0; transform: scale(.2); } }
+}
+@media (max-width: 860px) {
+  .wrap { padding: 0 20px; }
+  .band { padding: 44px 0; }
+  section { padding: 52px 0; }
+  .split { grid-template-columns: minmax(0, 1fr); gap: 30px; }
+  .facts { grid-template-columns: repeat(2, 1fr); gap: 26px 20px; }
+  .family { grid-template-columns: 1fr 36px; gap: 6px 12px; padding: 12px 0; }
+  .family .squares { grid-row: 2; grid-column: 1 / -1; }
+  .bar, .dumb { grid-template-columns: 112px 1fr; gap: 12px; font-size: .94rem; }
+  .axis { margin-left: 124px; }
+  .heat th:first-child, .heat thead td { width: 150px; }
+  footer .wrap { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+  <h1>What Egypt's tech jobs ask for</h1>
+  <p class="lead" id="lead"></p>
+  <div class="legend">
+    <span><i class="sq entry"></i>Entry level, 0 to 1 years</span>
+    <span><i class="sq"></i>2 years or more</span>
+    <span><i class="sq unknown"></i>Experience not stated</span>
+  </div>
+  <div id="families"></div><div id="families-t"></div>
+  <div class="facts" id="facts"></div>
+</div></header>
+
+<main>
+<section><div class="wrap split">
+  <div class="say"><h2 id="skills-h"></h2><p id="skills-p"></p>
+    <label for="family">Show skills for</label><select id="family"></select></div>
+  <div><div class="bars" id="skills"></div><div id="skills-t"></div></div>
+</div></section>
+
+<section><div class="wrap stack">
+  <div class="say"><h2 id="years-h"></h2>
+    <p>Minimum years of experience, by field. The number is how many postings; the shade is their share of that field, so small and large fields can be compared.</p></div>
+  <div class="scroll" id="years"></div>
+</div></section>
+
+<section><div class="wrap split">
+  <div class="say"><h2 id="entry-h"></h2><p id="entry-p"></p></div>
+  <div><div class="key"><span><i style="background:var(--orange)"></i>Entry-level postings</span><span><i style="background:var(--teal)"></i>All other postings</span></div>
+    <div id="entry"></div><div id="entry-t"></div></div>
+</div></section>
+
+<section><div class="wrap stack">
+  <div class="say"><h2 id="pairs-h"></h2>
+    <p>Among the most requested skills. Read across: of the postings that ask for the skill on the left, the percentage that also ask for the skill on top.</p></div>
+  <div class="scroll" id="pairs"></div>
+</div></section>
+
+<section><div class="wrap split">
+  <div class="say"><h2 id="certs-h"></h2><p id="certs-p"></p></div>
+  <div><div class="bars" id="certs"></div><div id="certs-t"></div></div>
+</div></section>
+
+<section><div class="wrap stack">
+  <div class="say"><h2 id="places-h"></h2></div>
+  <div class="places" id="places"></div><div id="places-t"></div>
+</div></section>
+
+<section><div class="wrap split">
+  <div class="say"><h2 id="firms-h"></h2><p id="firms-p"></p></div>
+  <div><div class="bars" id="firms"></div><div id="firms-t"></div></div>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <div><h3>How it was made</h3><p id="made"></p></div>
+  <div><h3>What it can't tell you</h3><p id="limits"></p></div>
+</div></footer>
+<div id="tip" role="status"></div>
+
+<script type="application/json" id="data">__DATA__</script>
+<script type="module">
+// All text from the data goes in through textContent, never innerHTML: it was scraped from the web.
+const D = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+const o = D.overview[0], N = o.postings;
+const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+const postings = n => `${n} posting${n === 1 ? "" : "s"}`;
+// Headlines are written in dashboard/headlines.py, where they are tested.
+for (const k of ["years", "entry", "pairs", "certs", "places", "firms"]) $(k + "-h").textContent = D.headlines[k];
+const years = y => y === null ? "not stated" : y >= 6 ? "6+" : String(y);
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k === "style" ? e.style.cssText = v : e.setAttribute(k, v);
+  e.append(...kids.map(k => typeof k === "number" ? String(k) : k));
+  return e;
+}
+// The same numbers as a plain table, for screen readers and for copying.
+function table(target, heads, rows) {
+  $(target).replaceChildren(el("details", {}, el("summary", {}, "View as table"), el("div", { class: "scroll" },
+    el("table", { class: "data num" }, el("thead", {}, el("tr", {}, ...heads.map(h => el("th", { scope: "col" }, h)))),
+      el("tbody", {}, ...rows.map(r => el("tr", {}, ...r.map(c => el("td", {}, c ?? "")))))))));
+}
+// rows: [label, value, printed value, tooltip]
+function bars(target, rows) {
+  const max = Math.max(...rows.map(r => r[1]), 1);
+  $(target).replaceChildren(...rows.map(([label, v, text, tip]) => el("div", { class: "bar", "data-tip": tip },
+    el("span", {}, label), el("div", { class: "plot" },
+      el("i", { style: `width:${82 * v / max}%` }), el("b", { class: "num" }, text)))));
+}
+function heatCell(share, text, tip) {
+  const s = Math.min(1, share);
+  const style = s ? `background:color-mix(in srgb, var(--heat) ${Math.round(8 + 92 * s)}%, var(--page));` + (s > .72 ? "color:var(--on-heat)" : "") : "";
+  return el("td", { style, "data-tip": tip }, text);
+}
+
+// ---- Opening: one square per posting
+const boards = [["Wuzzuf", o.wuzzuf], ["CIB", o.cib], ["Forasna", o.forasna]];
+$("lead").textContent = `${N} tech and data postings from Wuzzuf, Forasna and the bank CIB, ${D.month}. Each square is one job.`;
+const entryBy = Object.fromEntries(D.entry.map(r => [r.field, r]));
+let i = 0;
+$("families").append(...D.roles.map(r => {
+  const e = entryBy[r.role_family], known = r.postings - e.entry_level - e.unknown_experience;
+  const kinds = [...Array(e.entry_level).fill(" entry"), ...Array(known).fill(""), ...Array(e.unknown_experience).fill(" unknown")];
+  return el("div", { class: "family", "data-tip": `${r.role_family}: ${postings(r.postings)}, ${r.share_pct}% of all. ${e.entry_level} entry level, ${e.unknown_experience} without stated experience.` },
+    el("b", {}, r.role_family), el("div", { class: "squares" }, ...kinds.map(k => el("i", { class: "sq" + k, style: `--i:${i++ % 70}` }))),
+    el("span", { class: "num" }, r.postings));
+}));
+$("facts").append(...[
+  [o.entry_level ? `1 in ${Math.round(N / o.entry_level)}` : "None", "is open to people with 0 to 1 years of experience"],
+  [o.median_min_years === null ? "Unknown" : `${o.median_min_years} year${o.median_min_years === 1 ? "" : "s"}`, "is the typical minimum experience (median)"],
+  [`${pct(o.asks_bachelor, N)}%`, "ask for a bachelor's degree"],
+  [`${pct(o.names_certification, N)}%`, "name at least one certification"],
+].map(([big, small]) => el("div", {}, el("strong", {}, big), el("span", {}, small))));
+
+table("families-t", ["Field", "Postings", "Entry level", "Entry-level share", "Experience not stated"],
+  D.roles.map(r => entryBy[r.role_family]).map(e => [e.field, e.total_postings, e.entry_level, e.entry_share_pct + "%", e.unknown_experience]));
+
+// ---- Skills, for all roles or one field
+$("family").append(el("option", { value: "" }, "All roles"), ...D.roles.map(r => el("option", {}, r.role_family)));
+function drawSkills() {
+  const fam = $("family").value;
+  const size = fam ? D.roles.find(r => r.role_family === fam).postings : N;
+  const rows = fam ? D.skills.filter(r => r.role_family === fam).map(r => [r.skill, r.postings, r.share_of_family_pct])
+                   : D.top_skills.map(r => [r.skill, r.postings, r.share_pct]);
+  $("skills-h").textContent = D.headlines.skills[fam];
+  $("skills-p").textContent = `Share of the ${size} postings ${fam ? "in this field" : ""} that ask for each skill.`.replace("  ", " ")
+    + (size < 15 ? " This field is small, so one or two postings move these numbers a lot." : "");
+  bars("skills", rows.map(([s, n, p]) => [s, p, Math.round(p) + "%", `${s}: ${n} of ${size} postings`]));
+  table("skills-t", ["Skill", "Postings", "Share"], rows.map(([s, n, p]) => [s, n, p + "%"]));
+}
+$("family").addEventListener("change", drawSkills);
+drawSkills();
+
+// ---- Years of experience
+const cols = [0, 1, 2, 3, 4, 5, 6, null];
+$("years").append(el("table", { class: "heat num" },
+  el("thead", {}, el("tr", {}, el("th", { scope: "col", style: "text-align:left" }, "Years"), ...cols.map(c => el("th", { scope: "col" }, c === null ? "Not stated" : years(c))))),
+  el("tbody", {}, ...D.roles.map(r => el("tr", {}, el("th", { scope: "row" }, r.role_family), ...cols.map(c => {
+    const n = D.experience.find(x => x.role_family === r.role_family && x.min_years === c)?.postings ?? 0;
+    return heatCell(1.5 * n / r.postings, n || "", `${r.role_family}, ${years(c)}${c === null ? "" : c === 1 ? " year" : " years"}: ${n} of ${postings(r.postings)}`);
+  }))))));
+
+// ---- Entry level against the rest, biggest gap first
+const gaps = D.top_skills.filter(r => r.entry_share_pct !== null && r.other_share_pct !== null)
+  .map(r => ({ ...r, gap: r.entry_share_pct - r.other_share_pct })).sort((a, b) => b.gap - a.gap);
+$("entry-p").textContent = `The ${gaps.length} most requested skills, from the ones that lean towards entry-level jobs to the ones that lean away. Only ${o.entry_level} postings are entry level, so read the direction and not the exact percentage.`;
+const top = Math.ceil(Math.max(...gaps.flatMap(r => [r.entry_share_pct, r.other_share_pct]), 5) / 5) * 5;
+$("entry").append(...gaps.map(r => {
+  const a = 100 * r.entry_share_pct / top, b = 100 * r.other_share_pct / top;
+  return el("div", { class: "dumb", "data-tip": `${r.skill}: ${r.entry_share_pct}% of entry-level postings (${r.entry_postings}), ${r.other_share_pct}% of the others (${r.postings - r.entry_postings})` },
+    el("span", {}, r.skill), el("div", { class: "rail" }, el("u", { style: `left:${Math.min(a, b)}%;width:${Math.abs(a - b)}%` }),
+      el("i", { style: `left:${b}%` }), el("i", { class: "entry", style: `left:${a}%` })));
+}), el("div", { class: "axis num" }, "0%", el("span", {}, `${top}% of postings`)));
+table("entry-t", ["Skill", "Entry level", "All others"], gaps.map(r => [r.skill, r.entry_share_pct + "%", r.other_share_pct + "%"]));
+
+// ---- Skills that travel together
+const names = [...new Set(D.pairs.map(r => r.skill))];
+const pair = Object.fromEntries(D.pairs.map(r => [r.skill + "|" + r.other_skill, r]));
+$("pairs").append(el("table", { class: "heat pairs num" },
+  el("thead", {}, el("tr", {}, el("td", { style: "background:none" }), ...names.map(n => el("th", { scope: "col" }, n)))),
+  el("tbody", {}, ...names.map(a => el("tr", {}, el("th", { scope: "row" }, a), ...names.map(b => {
+    if (a === b) return el("td", { style: "background:none" });
+    const r = pair[a + "|" + b];
+    return heatCell(r ? 1.5 * r.share_pct / 100 : 0, r ? Math.round(r.share_pct) : "", r ? `${Math.round(r.share_pct)}% of ${a} postings also ask for ${b} (${r.postings})` : `No posting asks for both ${a} and ${b}`);
+  }))))));
+
+// ---- Certifications
+$("certs-p").textContent = `${o.names_certification} of ${N} postings name a certification. Bars count employers, not postings, because one employer can repeat the same list in many ads.`;
+bars("certs", D.certifications.map(r => [r.certification, r.companies, String(r.companies), `${r.certification}: ${r.companies} employer${r.companies === 1 ? "" : "s"}, ${postings(r.postings)}`]));
+table("certs-t", ["Certification", "Employers", "Postings"], D.certifications.map(r => [r.certification, r.companies, r.postings]));
+
+// ---- Places: the three biggest, then everything else
+const big = D.locations.slice(0, 3), rest = D.locations.slice(3).reduce((a, r) => a + r.postings, 0);
+const parts = [...big.map(r => [r.location, r.postings]), ...(rest ? [["Elsewhere", rest]] : [])];
+$("places").append(...parts.map(([name, n], k) => el("div", { style: `flex:${n} 1 76px`, "data-tip": `${name}: ${postings(n)}` },
+  el("i", { style: `background:${k === 3 ? "var(--muted)" : `color-mix(in srgb, var(--teal) ${[100, 70, 45][k]}%, var(--page))`}` }),
+  el("b", { class: "num" }, pct(n, N) + "%"), el("span", {}, name))));
+table("places-t", ["Location", "Postings", "Share"], D.locations.map(r => [r.location, r.postings, r.share_pct + "%"]));
+
+// ---- Companies (the hidden-employer row has no rank)
+const ranked = D.companies.filter(r => r.rank !== null), hidden = D.companies.filter(r => r.rank === null).reduce((a, r) => a + r.postings, 0);
+const firms = ranked.slice(0, 15), small = ranked.filter(r => r.postings <= 2).length;
+$("firms-p").textContent = `${ranked.length} employers are named and ${small} of them have only one or two openings.` + (ranked.length > 15 ? " Shown here: the first 15; the table has them all." : "") + (hidden ? ` Another ${hidden} postings hide who is hiring.` : "")
+  + (ranked[0]?.company === "Commercial International Bank" ? " CIB's own careers site is one of the three sources, which helps put it on top." : "");
+bars("firms", firms.map(r => [r.company, r.postings, String(r.postings), `${r.company}: ${postings(r.postings)}, mostly ${r.top_role_family}`]));
+table("firms-t", ["Company", "Postings", "Hires most for"], ranked.map(r => [r.company, r.postings, r.top_role_family]));
+
+$("made").textContent = `${o.collected.toLocaleString("en")} postings were collected and ${o.tech_postings} matched tech and data roles. A language model turned each text into years, education, certifications and skills, with checks on every answer. Postings whose details could not be confirmed, and any job already counted from another board, are left out. That leaves ${N}.`;
+$("limits").textContent = `These are two job boards and one bank, not the whole market, and ${pct(o.wuzzuf, N)}% of the postings come from Wuzzuf (${boards.map(b => b.join(" ")).join(", ")}). LinkedIn is not included. Fields with fewer than 15 postings are too small for firm conclusions.`;
+
+// ---- One tooltip for every mark; a tap works like a hover
+const tip = $("tip");
+function show(e) {
+  const t = e.target.closest?.("[data-tip]");
+  tip.classList.toggle("on", !!t);
+  if (!t) return;
+  tip.textContent = t.dataset.tip;
+  tip.style.left = Math.max(8, Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8)) + "px";
+  tip.style.top = (e.clientY + 18 + tip.offsetHeight > innerHeight ? e.clientY - tip.offsetHeight - 10 : e.clientY + 18) + "px";
+}
+addEventListener("pointermove", show); addEventListener("pointerdown", show);
+document.documentElement.addEventListener("pointerleave", () => tip.classList.remove("on"));
+</script>
+</body>
+</html>

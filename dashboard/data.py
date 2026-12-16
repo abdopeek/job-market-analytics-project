@@ -11,6 +11,12 @@ FILES = {
     "skills": "02_skills_by_role_family.csv",
     "entry": "03_entry_level_by_field.csv",
     "companies": "04_companies_hiring.csv",
+    "overview": "05_overview.csv",
+    "top_skills": "06_top_skills.csv",
+    "experience": "07_experience_by_field.csv",
+    "pairs": "08_skill_pairs.csv",
+    "certifications": "09_certifications.csv",
+    "locations": "10_locations.csv",
 }
 
 
