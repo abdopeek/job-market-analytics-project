@@ -76,7 +76,6 @@ docker compose up --build   # Postgres + dashboard at http://localhost:8501
 docker compose run --rm app python -m pipeline collect --source cib
 ```
 
-**Docker files provided, not yet tested**: they have never been built or run, so expect to fix small things.
 Keys are never baked into the image; they come from `.env` at run time.
 
 ## Scheduled runs
