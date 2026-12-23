@@ -10,7 +10,7 @@ from dashboard import headlines
 from dashboard.data import OUTPUT, list_months, load_month
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_OUT = OUTPUT / "egypt-tech-jobs.html"
+DEFAULT_OUT = HERE.parent / "docs" / "index.html"  # GitHub Pages serves the docs/ folder
 
 
 def display_name(skill):

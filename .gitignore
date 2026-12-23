@@ -5,6 +5,7 @@ CLAUDE.additions.md
 README-INSTALL.md
 install.cmd
 .idea/
+docs/RESUME.md
 __pycache__/
 *.pyc
 logs/*.log
