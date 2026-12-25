@@ -1,4 +1,4 @@
-"""Hand spot-check: a random sample of extracted postings in a CSV, you fill `correct`, we compute accuracy.
+"""Spot-check: a random sample of extracted postings in a CSV, you fill `correct`, we compute accuracy.
 
     python -m evaluation spotcheck -n 50            # writes docs/spot_check.csv
     python -m evaluation spotcheck-score            # accuracy from the filled `correct` column
@@ -97,7 +97,7 @@ def make_row(rec):
 def sample_rows(conn, n=50, seed=1, is_live=None):
     """n postings, proportional over (source, language). is_live(row) -> bool, if given, is asked for
     each candidate in random order and postings whose page is gone are skipped (the group then draws
-    the next one), so the owner can check every row on the site."""
+    the next one), so the reviewer can check every row on the site."""
     groups = defaultdict(list)
     for rec in population(conn):
         row = make_row(rec)
@@ -167,7 +167,7 @@ def _read_dicts(path):
 
 
 def has_marks(path):
-    """True if the file already holds any `correct` value (the owner's manual work). A file we cannot
+    """True if the file already holds any `correct` value (manual work). A file we cannot
     understand counts as having marks, so it is never overwritten by accident."""
     if not Path(path).exists():
         return False
@@ -315,7 +315,7 @@ def open_rerun(path, force=False):
     return f, w
 
 
-# ───────── per-field accuracy (G2): two review files made from the marked CSV, then scored ─────────
+# ───────── per-field accuracy: two review files made from the marked CSV, then scored ─────────
 SKILLS_FILE = DEFAULT_FILE.with_name("spot_check_round3_skills.csv")
 FIELDS_FILE = DEFAULT_FILE.with_name("spot_check_round3_fields.csv")
 SKILLS_COLUMNS = ["raw_job_id", "title", "skill", "is_skill", "missed_skills", "marker_note"]
@@ -348,7 +348,7 @@ def non_skills(row):
 
 def skill_rows(marked):
     """One row per (posting, skill), in the order the skills appear. A posting with no skills gets one
-    empty-skill row, so the owner still has a place to write missed_skills."""
+    empty-skill row, so the reviewer still has a place to write missed_skills."""
     out = []
     for r in marked:
         bad = non_skills(r)
@@ -356,7 +356,7 @@ def skill_rows(marked):
         for i, skill in enumerate(skills):
             out.append({"raw_job_id": r["raw_job_id"], "title": r["title"], "skill": skill,
                         "is_skill": "" if not skill else int(skill.lower() not in bad),
-                        "missed_skills": "",             # owner fills "A | B" on the first row
+                        "missed_skills": "",             # reviewer fills "A | B" on the first row
                         "marker_note": r.get("notes", "") if i == 0 else ""})
     return out
 
@@ -375,7 +375,7 @@ def _csv_text(rows, columns):
 
 
 def write_review_files(marked, skills_path=SKILLS_FILE, fields_path=FIELDS_FILE, force=False):
-    """Write both files. A file that already exists with different content (the owner's edits) is
+    """Write both files. A file that already exists with different content (manual edits) is
     never overwritten without force; identical content is rewritten harmlessly."""
     todo = [(Path(skills_path), _csv_text(skill_rows(marked), SKILLS_COLUMNS)),
             (Path(fields_path), _csv_text(field_rows(marked), FIELDS_COLUMNS))]
@@ -413,7 +413,7 @@ def score_fields(fields_path, skills_path, current=None):
 
 
 def is_language(item):
-    """True if post-processing moves this item to jobs.languages (owner: languages are not skills)."""
+    """True if post-processing moves this item to jobs.languages (languages are not skills)."""
     from transformers.extractor import LANGUAGES, language_names, squash
     return squash(item) in LANGUAGES or bool(language_names(item))
 

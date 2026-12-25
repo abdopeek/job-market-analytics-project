@@ -1,11 +1,7 @@
-.venv
-.git
-.env
+.*
+*.md
 logs
 cache
 __pycache__
 *.pyc
-.idea
-.claude
-CLAUDE.md
 main.py

@@ -24,7 +24,7 @@ THINKING_OFF = {"thinking": {"type": "disabled"}}
 PRICE_CACHE_HIT, PRICE_CACHE_MISS, PRICE_OUTPUT = 0.006, 0.30, 1.20
 BUDGET_USD = 5.00
 
-RUN_SPEND_CAP = 0.50    # default max LLM cost of ONE run (owner-approved for M3; override with --max-spend)
+RUN_SPEND_CAP = 0.50    # default max LLM cost of ONE run (override with --max-spend)
 SAFETY_MARGIN = 0.25    # never let total spend get closer than this to BUDGET_USD (one posting costs far less)
 FAILURE_LIMIT = 3       # a posting is tried once + 2 retries; after 3 recorded failures it stays needs_review
 READY_STATUS = "complete"          # must equal the parse_status your transformer sets when it is done
@@ -100,18 +100,18 @@ def stop_key(item):
     return k[:-1] if k.endswith("s") else k
 
 
-# rule name -> stop words, each rule with its G2 reason. Keys are compared through stop_key().
-# Single generic words are never a skill. G2 round 2: generic Wuzzuf keyword tags kept slipping into skills
+# rule name -> stop words, each rule with its reason. Keys are compared through stop_key().
+# Single generic words are never a skill. Generic Wuzzuf keyword tags kept slipping into skills
 # despite the prompt, so validate() drops exact matches (case-insensitive) as a safety net.
 RULES = {
     "generic_word": {"development", "design", "engineering", "management", "product", "planning", "sales",
-                     "business", "marketing", "operations", "technology"},                 # G2 round 2
+                     "business", "marketing", "operations", "technology"},                 # generic site tags
     "cut_word": {"web", "functional", "manual", "backend", "frontend", "integration", "configuration",
-                 "resourcing", "timelines", "sanity", "bug", "function"},   # round 3: words cut out of a phrase
-    "arabic_generic": {"البرامج", "التطبيقات", "الإنترنت", "الحاسب الآلي"},          # round 3: generic Arabic words
-    "degree_field": {"computer science", "business administration", "information systems"},   # round 3
-    "journal_index": {"scopus", "isi"},                                                # round 3: not skills
-    "fragment": {"relational", "os", "incident", "co", "selection", "frameworks", "validation"},   # round 3
+                 "resourcing", "timelines", "sanity", "bug", "function"},   # words cut out of a phrase
+    "arabic_generic": {"البرامج", "التطبيقات", "الإنترنت", "الحاسب الآلي"},          # generic Arabic words
+    "degree_field": {"computer science", "business administration", "information systems"},   # seen in the accuracy review
+    "journal_index": {"scopus", "isi"},                                                # not skills
+    "fragment": {"relational", "os", "incident", "co", "selection", "frameworks", "validation"},   # seen in the accuracy review
 }
 RULE_KEYS = {name: {stop_key(w) for w in words} for name, words in RULES.items()}
 # "Accounting" is a skill when the posting asks for it, but noise when it only names a degree field
@@ -518,7 +518,7 @@ def requeue_review(cur):
 
 def requeue_old(cur):
     """Put extracted target rows whose jobs row was made by an older prompt version back in the queue, so
-    the next run re-extracts them (costs one LLM call each; the owner approves before this is run).
+    the next run re-extracts them (costs one LLM call each).
     save_job then overwrites their five fields; the old-design columns keep their values."""
     total = 0
     for source, prompt in PROMPTS.items():

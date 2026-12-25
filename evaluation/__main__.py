@@ -3,7 +3,7 @@
     python -m evaluation report [--source cib] [--json]      # health: success rates, coverage, failure reasons
     python -m evaluation sample --source cib [-n 20]         # add postings to the gold set for you to verify
     python -m evaluation score  --source cib [--rerun]       # accuracy against the verified gold postings
-    python -m evaluation spotcheck [-n 50] [--force]         # random postings to docs/spot_check.csv for hand checking
+    python -m evaluation spotcheck [-n 50] [--force]         # random postings to docs/spot_check.csv for checking
     python -m evaluation spotcheck-score [--file F] [--previous A.csv,B.csv]  # accuracy from the filled `correct` column
     python -m evaluation spotcheck-fields-files [--force]     # per-field review CSVs from docs/spot_check_round3.csv
     python -m evaluation spotcheck-score --fields [--cleaned] # per-field accuracy from those CSVs (--cleaned: stored skills now)
@@ -43,7 +43,7 @@ def main(argv=None):
     k.add_argument("--out", default=str(spotcheck.DEFAULT_FILE))
     k.add_argument("--force", action="store_true", help="overwrite a CSV that already has `correct` values")
 
-    ks = sub.add_parser("spotcheck-score", help="accuracy from the hand-filled spot-check CSV")
+    ks = sub.add_parser("spotcheck-score", help="accuracy from the filled spot-check CSV")
     ks.add_argument("--file", default=str(spotcheck.DEFAULT_FILE))
     ks.add_argument("--previous", default="", help="comma-separated earlier spot-check CSVs: also score fresh vs overlap rows")
 

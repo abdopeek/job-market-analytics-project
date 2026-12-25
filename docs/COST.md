@@ -1,4 +1,4 @@
-# DeepSeek cost estimate (M1, gate G1)
+# DeepSeek cost estimate
 
 Measured on 2026-12-07 from a real 20-posting run (`python -m pipeline extract --source wuzzuf --limit 20`).
 Every API call is logged in the `llm_usage` table; these numbers are `SUM`s over it.
@@ -26,7 +26,7 @@ all Wuzzuf target postings.
 | **Total for current sources** | **≈292** | **≈$0.10** | **≈$0.18** |
 | For scale: every open Wuzzuf posting, if the filter were dropped | ≈4,900 | $1.65 | $2.90 |
 
-Recommended budget for the M3 bulk run: **$0.50** (about 3× the worst case, to cover `--retry-review`
+Recommended budget for the bulk run: **$0.50** (about 3× the worst case, to cover `--retry-review`
 re-runs and a second spot-check round). Spent so far: $0.0067 of $5.00.
 
 ## Assumptions
@@ -40,6 +40,6 @@ re-runs and a second spot-check round). Spent so far: $0.0067 of $5.00.
   700 URLs in the sitemap, which may not be a random sample.
 - Wuzzuf has ≈4,900 open postings (sitemap count on 2026-12-06). Postings that are already extracted are never
   sent again, so a later daily run only pays for new target postings (a few cents a month).
-- The M2 sources (Forasna and others) are not included; their size is unknown until they are built. With the
+- Forasna was added after this estimate and is not included. With the
   same prompt size, each 1,000 target postings adds about $0.35 ($0.60 worst case).
 - Retries: the sample needed 1.1 calls per posting. This is already included in the per-posting rate.

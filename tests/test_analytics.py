@@ -104,7 +104,7 @@ def test_setup_is_rerunnable(db):
 
 
 def test_excluded_english_variant_not_counted(db):
-    # "Testing" is on the owner's exclusion list; case and spacing must not let it through.
+    # "Testing" is on the exclusion list; case and spacing must not let it through.
     got = skills_of(db, [["Testing", "  testing ", "Selenium"], ["TESTING", "End User Training"]])
     assert got == {"Selenium": 1}
 

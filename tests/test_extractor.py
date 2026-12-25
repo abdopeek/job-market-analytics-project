@@ -209,7 +209,7 @@ def test_skill_matching_is_by_whole_word_for_ascii_only(item, text, ok):
     assert (problems == []) is ok
 
 
-# ── G2 round 3: fragment stoplist and years from the site box ──
+# ── fragment stoplist and years from the site box ──
 def test_fragment_skills_are_dropped_but_longer_phrases_are_kept():
     posting = "We need web, functional and manual skills: Web Development, manual testing, functional testing, Python."
     out = dict(GOOD, certifications=[], skills=["web", "Functional", "manual", "Web Development", "manual testing",
@@ -237,7 +237,7 @@ def test_years_fall_back_to_the_site_box_only_when_the_model_found_none(box, mod
     assert bool(parsed.get("years_from_box")) == (expected != (model["min_yoe"], model["max_yoe"]))
 
 
-# ── skill noise filter (G2 round 3) ──
+# ── skill noise filter ──
 def kept_skills(skills, text="Python SQL Odoo accounting module AWS iOS Windows"):
     parsed, _ = ex.validate(dict(GOOD, skills=skills, certifications=[]), text)
     return parsed["skills"]

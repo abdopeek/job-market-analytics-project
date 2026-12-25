@@ -2,7 +2,7 @@
 -- "Data roles" are the families 'Data & Analytics', 'Data Engineering & Databases' and
 -- 'Data Science & AI/ML'; we list ALL families so they can be compared, and you filter on those three.
 -- Skills are the canonical names from view analytics_job_skills (one row per posting and skill).
--- Only skills used in at least 3 postings overall are counted (N = 3, see docs/DECISIONS.md).
+-- Only skills used in at least 3 postings overall are counted (N = 3, see docs/DESIGN.md).
 WITH family_size AS (
   -- postings per family: the denominator of the share
   SELECT role_family, count(*) AS family_postings

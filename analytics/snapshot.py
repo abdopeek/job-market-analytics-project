@@ -1,6 +1,6 @@
 """Freeze this month's analytics: python -m analytics.snapshot [--month YYYY-MM]   (default: current month)
 
-Monthly routine (the scheduler that runs it automatically is M5):
+Monthly routine (scheduled_run.py automates it):
     python -m pipeline all                 # collect + extract new postings
     python -m analytics.snapshot           # freeze the numbers for this month
 Two things are written:

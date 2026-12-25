@@ -7,8 +7,8 @@ VIEWS_PATH = Path(__file__).with_name("views.sql")
 SYNONYMS_PATH = Path(__file__).with_name("skill_synonyms.csv")
 EXCLUDE_PATH = Path(__file__).with_name("skill_exclude.csv")
 SPOT_CHECK_PATH = Path(__file__).resolve().parent.parent / "docs" / "spot_check_round3_skills.csv"
-OWNER_REASON = "owner marked not a skill, G2 round 3"
-# Same generic word as an owner-marked item (plural, hyphen or spacing variant).
+REVIEW_REASON = "marked not a skill in the accuracy review"
+# Same generic word as a reviewed item (plural, hyphen or spacing variant).
 SAME_WORD_VARIANTS = ["networks", "network issue", "upgrade", "integration", "test script", "bug report",
                       "project plan", "go live", "end user training"]
 ARABIC_MAP_PATH = Path(__file__).resolve().parent.parent / "docs" / "skill_map_ar.csv"
@@ -22,17 +22,17 @@ def clean_variant(text):
 
 
 def build_exclusions():
-    """Write skill_exclude.csv from the owner's spot check: is_skill=0 and never is_skill=1 anywhere.
+    """Write skill_exclude.csv from the reviewed spot check: is_skill=0 and never is_skill=1 anywhere.
     A word marked both ways (e.g. "inventory") depends on context, so it is NOT excluded.
-    Re-run with `python -m analytics.setup --build-exclusions` after the owner re-marks."""
+    Re-run with `python -m analytics.setup --build-exclusions` after the marks change."""
     marks = {}  # variant -> set of is_skill values
     with open(SPOT_CHECK_PATH, encoding="utf-8-sig", newline="") as f:
         for r in csv.DictReader(f):
             if r["skill"].strip() and r["is_skill"].strip() in ("0", "1"):
                 marks.setdefault(clean_variant(r["skill"]), set()).add(r["is_skill"].strip())
-    owner = sorted(v for v, m in marks.items() if m == {"0"})
-    rows = [(v, OWNER_REASON) for v in owner]
-    rows += [(v, "same word as an owner-marked item") for v in SAME_WORD_VARIANTS if v not in owner]
+    marked = sorted(v for v, m in marks.items() if m == {"0"})
+    rows = [(v, REVIEW_REASON) for v in marked]
+    rows += [(v, "same word as a reviewed item") for v in SAME_WORD_VARIANTS if v not in marked]
     with open(EXCLUDE_PATH, "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(["variant", "reason"])
@@ -54,7 +54,7 @@ def read_map_rows():
     with open(SYNONYMS_PATH, encoding="utf-8", newline="") as f:
         for r in csv.DictReader(f):
             rows[clean_variant(r["variant"])] = (r["canonical"].strip(), False)
-    # English words the owner marked "not a skill"; loaded last so they win over any earlier entry.
+    # English words marked "not a skill" in the review; loaded last so they win over any earlier entry.
     with open(EXCLUDE_PATH, encoding="utf-8", newline="") as f:
         for r in csv.DictReader(f):
             variant = clean_variant(r["variant"])
